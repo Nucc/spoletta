@@ -41,6 +41,7 @@ import { ModelPicker, modelText } from './ModelPicker'
 import { CLAUDE_EFFORTS, claudeEffort, harnessName, harnessOf, offersClaude, switchHarness } from './harness'
 import type { RunStatus } from './ProcessNode'
 import { currentProject } from './address'
+import QueryDialog from './QueryDialog'
 
 type Fields = {
   name: string
@@ -625,7 +626,7 @@ export default function ProcessPanel({
           <div className="panel-queries">
             <span className="panel-label">Stored records</span>
             {(kind === 'agent' || kind === 'script') &&
-              queries.map((q) => <QueryLinkFields key={q.link} q={q} readOnly={false} onQuery={onQuery} />)}
+              queries.map((q) => <QueryLinkFields key={q.link} q={q} process={name} readOnly={false} onQuery={onQuery} />)}
             {keeps.map((k) => (
               <KeepStoredField key={k.link} k={k} onKeepStored={onKeepStored} />
             ))}
@@ -912,8 +913,10 @@ export type QueryLink = {
   object: string
   // The object's states, by name, to pick which records by.
   states: string[]
-  // Whether it is a shared struct's copy, whose records a search finds.
+  // Whether it is a shared struct's copy, whose records a search finds,
+  // and the struct, whose fields the search suggests.
   shared: boolean
+  struct: number | null
   query: LinkQuery | null
 }
 
@@ -959,13 +962,16 @@ function KeepStoredField({ k, onKeepStored }: { k: KeepLink; onKeepStored: (link
 }
 
 // A query's text setting, saved as it loses the focus if it changed; empty
-// leaves it out. Its name has a ? beside it unfolding how to write it.
+// leaves it out. Its name has a ? beside it unfolding how to write it. With
+// onOpen, it is written in the query's dialog instead, which a click or
+// Enter opens.
 function QueryTextField({
   label,
   placeholder,
   value,
   readOnly,
   onSave,
+  onOpen,
   help,
   helpKey,
   helpText,
@@ -975,6 +981,7 @@ function QueryTextField({
   value: string | undefined
   readOnly: boolean
   onSave: (v: string | undefined) => void
+  onOpen?: () => void
   help: ReturnType<typeof useHelp>
   helpKey: string
   helpText: ReactNode
@@ -992,11 +999,15 @@ function QueryTextField({
         <input
           id={id}
           type="text"
+          className={onOpen ? 'query-open-field' : undefined}
           value={text}
           placeholder={placeholder}
-          readOnly={readOnly}
+          readOnly={readOnly || onOpen !== undefined}
+          title={onOpen && 'Write it beside the records it finds'}
+          onClick={onOpen}
+          onKeyDown={(e) => onOpen && e.key === 'Enter' && (e.preventDefault(), onOpen())}
           onChange={(e) => setText(e.target.value)}
-          onBlur={() => text.trim() !== (value ?? '') && onSave(text.trim() || undefined)}
+          onBlur={() => !onOpen && text.trim() !== (value ?? '') && onSave(text.trim() || undefined)}
         />
       </div>
       {help.note(helpKey, helpText)}
@@ -1004,9 +1015,23 @@ function QueryTextField({
   )
 }
 
-function QueryLinkFields({ q, readOnly, onQuery }: { q: QueryLink; readOnly: boolean; onQuery: (link: number, query: LinkQuery | null) => void }) {
+function QueryLinkFields({
+  q,
+  process,
+  readOnly,
+  onQuery,
+}: {
+  q: QueryLink
+  // The process querying, by name.
+  process: string
+  readOnly: boolean
+  onQuery: (link: number, query: LinkQuery | null) => void
+}) {
   const query = q.query
   const help = useHelp()
+  // Whether the query is being written beside the records it selects.
+  const [trying, setTrying] = useState(false)
+  const tryIt = readOnly ? undefined : () => setTrying(true)
   const set = (patch: LinkQuery) => onQuery(q.link, { ...query, ...patch })
   const ranked = Boolean(query?.like?.trim())
   return (
@@ -1045,11 +1070,13 @@ function QueryLinkFields({ q, readOnly, onQuery }: { q: QueryLink; readOnly: boo
               value={query.search}
               readOnly={readOnly}
               onSave={(search) => set({ search })}
+              onOpen={tryIt}
               help={help}
               helpKey="search"
               helpText={
                 <>
-                  Written as on {q.object}&apos;s Records page, so try it there first: what the page lists is what the query reads.
+                  Written as on {q.object}&apos;s Records page; clicking it opens it beside the records it finds, what the page lists
+                  being what the query reads.
                   A word finds the records holding it in any field, <code>&quot;a phrase&quot;</code> too; <code>@summary:login</code>{' '}
                   matches a field&apos;s value, ignoring case, with <code>*</code> for any text; <code>-@priority:low</code> (or{' '}
                   <code>NOT</code>) leaves out what matches; <code>state:(new OR open)</code> takes either, as <code>OR</code> and
@@ -1113,6 +1140,14 @@ function QueryLinkFields({ q, readOnly, onQuery }: { q: QueryLink; readOnly: boo
               onChange={(limit) => set({ limit })}
             />
           </div>
+          {tryIt && (
+            <button className="link-button query-try" onClick={tryIt} title="See the records the query hands in, as you write it">
+              Try it on the stored records…
+            </button>
+          )}
+          {trying && query && (
+            <QueryDialog q={q} process={process} onSave={(saved) => onQuery(q.link, saved)} onClose={() => setTrying(false)} />
+          )}
         </>
       )}
     </div>

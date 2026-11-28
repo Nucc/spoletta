@@ -1502,6 +1502,26 @@ export function setLinkQuery(id: number, query: LinkQuery | null): Promise<void>
   return request(`/api/links/${id}/query`, { method: 'PUT', body: JSON.stringify({ query }) })
 }
 
+// What a query link's query, as written and not yet saved, would hand its
+// process if its step started now: the records, in the order it would get
+// them, with a sample for each value of what the process takes it names
+// (by its key), and how many it selected; see query_preview.go.
+export type QueryPreview = {
+  fields: string[]
+  values: { key: string; name: string }[]
+  records: { id?: number; state: string; content: unknown; words?: string[] }[]
+  matched: number
+  more: boolean
+  // What is wrong with the query as written, so it selects nothing yet.
+  problem?: string
+  // Most like has no word to rank by, as its values have no samples.
+  noWords?: boolean
+}
+
+export function previewQuery(link: number, query: LinkQuery, samples: Record<string, string>): Promise<QueryPreview> {
+  return request(`/api/links/${link}/query/preview`, { method: 'POST', body: JSON.stringify({ query, samples }) })
+}
+
 // Has an output link's process leave the shared object's records already
 // stored as they are, adding only new ones, or refresh them again.
 export function setLinkKeepStored(id: number, keepStored: boolean): Promise<void> {

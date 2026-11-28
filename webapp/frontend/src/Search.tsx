@@ -249,8 +249,11 @@ export function QueryBar({
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Escape') {
-      if (open) setOpen(false)
-      else input.current?.blur()
+      // Closing the suggestions doesn't close the dialog the bar is in.
+      if (open) {
+        e.preventDefault()
+        setOpen(false)
+      } else input.current?.blur()
       return
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

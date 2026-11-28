@@ -82,6 +82,26 @@ func TestQueryLinkTakesStoredRecords(t *testing.T) {
 		t.Errorf("the sixth run's records = %v, want %v", got, want)
 	}
 
+	// Its preview hands in what a step starting now would get, the sixth
+	// run's records too; a persistent object's records aren't searched.
+	var pv queryPreview
+	a.call("POST", fmt.Sprintf("/api/links/%d/query/preview", q.ID), map[string]any{"query": q.Query}, http.StatusOK, &pv)
+	var previewed []string
+	for _, r := range pv.Records {
+		var c struct {
+			Data string `json:"data"`
+		}
+		_ = json.Unmarshal(r.Content, &c)
+		previewed = append(previewed, c.Data+" "+r.State)
+	}
+	if want := []string{"ok timeout 5 approved", "ok timeout 1 approved"}; !slices.Equal(previewed, want) || pv.Matched != 2 || pv.Problem != "" {
+		t.Errorf("the preview hands in %v of %d (%q), want %v", previewed, pv.Matched, pv.Problem, want)
+	}
+	a.call("POST", fmt.Sprintf("/api/links/%d/query/preview", q.ID), map[string]any{"query": linkQuery{Search: "state:approved"}}, http.StatusOK, &pv)
+	if !strings.Contains(pv.Problem, "Only a shared struct's records are searched") {
+		t.Errorf("a persistent object's preview searching %+v", pv)
+	}
+
 	a.call("PUT", fmt.Sprintf("/api/links/%d/query", q.ID), map[string]any{"query": linkQuery{State: "approved", Limit: 1, Oldest: true}}, http.StatusNoContent, nil)
 	a.finish(a.startRun(f.ID).ID)
 	if got, want := records(7), []string{"ok timeout 1"}; !slices.Equal(got, want) {
@@ -309,6 +329,70 @@ flows:
 		}
 	}
 
+	// Its preview hands in what the step got, given the summary the step
+	// took as a sample: without one, Most like has no word to rank by.
+	var links []link
+	a.call("GET", fmt.Sprintf("/api/links?flow=%d", triage), nil, http.StatusOK, &links)
+	var check link
+	for _, l := range links {
+		if l.Query != nil {
+			check = l
+		}
+	}
+	preview := func(q linkQuery, samples map[string]string) queryPreview {
+		t.Helper()
+		var out queryPreview
+		a.call("POST", fmt.Sprintf("/api/links/%d/query/preview", check.ID), map[string]any{"query": q, "samples": samples}, http.StatusOK, &out)
+		return out
+	}
+	previewKeys := func(pv queryPreview) []string {
+		t.Helper()
+		var out []string
+		for _, r := range pv.Records {
+			var c struct {
+				Key string `json:"key"`
+			}
+			if err := json.Unmarshal(r.Content, &c); err != nil {
+				t.Fatalf("a record previewed %s: %v", r.Content, err)
+			}
+			out = append(out, c.Key)
+		}
+		return out
+	}
+	pv := preview(*check.Query, nil)
+	if len(pv.Values) != 1 || pv.Values[0].Name != "{@Incoming.summary}" || !pv.NoWords || len(pv.Records) != 0 || pv.Problem != "" {
+		t.Fatalf("the preview without a sample %+v", pv)
+	}
+	if !slices.Equal(pv.Fields, []string{"key", "summary", "created"}) {
+		t.Errorf("the preview's fields %v", pv.Fields)
+	}
+	sample := map[string]string{pv.Values[0].Key: "SSO login page times out"}
+	pv = preview(*check.Query, sample)
+	if got := previewKeys(pv); !slices.Equal(got, []string{"K-1", "K-2"}) || pv.Matched != 3 || pv.More || pv.NoWords {
+		t.Errorf("the preview hands in %v of %d (more %v), want K-1 and K-2 of 3 as the step got", got, pv.Matched, pv.More)
+	} else if r := pv.Records[0]; r.ID != record["K-1"] || r.State != "open" || !slices.Equal(r.Words, []string{"sso", "login", "page", "times", "out"}) {
+		t.Errorf("the first record previewed %+v", r)
+	}
+	// A search's term naming a value given no sample matches any record,
+	// NOT too; given one, the value as quoted.
+	for _, c := range []struct {
+		search, sample string
+		want           []string
+	}{
+		{"@summary:{@Incoming.summary}", "", []string{"K-6", "K-5", "K-4", "K-3", "K-2", "K-1"}},
+		{"-@summary:{@Incoming.summary}", "", []string{"K-6", "K-5", "K-4", "K-3", "K-2", "K-1"}},
+		{"@summary:{@Incoming.summary}", "login times out", []string{"K-4"}},
+		{"-@summary:{@Incoming.summary} state:open", "login times out", []string{"K-6", "K-3", "K-2", "K-1"}},
+	} {
+		pv := preview(linkQuery{Search: c.search}, map[string]string{"incoming.summary": c.sample})
+		if got := previewKeys(pv); !slices.Equal(got, c.want) || pv.Matched != len(c.want) {
+			t.Errorf("searching %q with %q previews %v of %d, want %v", c.search, c.sample, got, pv.Matched, c.want)
+		}
+	}
+	if pv := preview(linkQuery{Where: "score"}, nil); !strings.Contains(pv.Problem, "The query's rule") || len(pv.Records) != 0 {
+		t.Errorf("a preview of a query whose rule is half written %+v", pv)
+	}
+
 	// The run picks the oldest open ticket, which its lookup leaves out:
 	// the closed one saying the same comes first.
 	d = a.finish(a.startRun(duplicates).ID)
@@ -336,8 +420,6 @@ flows:
 	// A search names fields of the records and values of what the process
 	// takes: one naming no object of the flow doesn't run, and one naming
 	// what it doesn't take fails the step, saying so.
-	var links []link
-	a.call("GET", fmt.Sprintf("/api/links?flow=%d", triage), nil, http.StatusOK, &links)
 	search := func(q string) {
 		t.Helper()
 		for _, l := range links {
@@ -371,4 +453,58 @@ func TestQuerySearchRefusals(t *testing.T) {
 	a.refused("POST", "/api/links", query(linkQuery{Like: strings.Repeat("x", 1025)}), http.StatusBadRequest, "longer than 1024")
 	// A persistent object's records are ranked too.
 	a.link(query(linkQuery{Like: "timeout", Limit: 3}))
+}
+
+// A query's preview shows a shared struct's records only to someone who
+// sees the struct, as its Records page does, though they may edit a flow
+// using it.
+func TestQueryPreviewNeedsTheStruct(t *testing.T) {
+	parallel(t)
+	a, prov := usersApp(t)
+	usersSignIn(a, prov, usersAda)
+	bob := usersNewPerson("Bob")
+	usersAdd(a, bob.email)
+	p := fmt.Sprintf("QP%d", time.Now().UnixNano())
+	ids := map[string]int64{}
+	for _, f := range setupImportOK(a, strings.ReplaceAll(`spoletta: 1
+structs:
+  - name: QP Ticket
+    shared: true
+    attributes:
+      - {name: key, unique: true}
+flows:
+  - name: QP Lookup
+    start: {next: Look}
+    processes:
+      - name: Look
+        kind: script
+        script: look
+        takes:
+          - object: QP Ticket
+            query: {search: 'key:*'}
+    objects:
+      - copyOf: {flow: QP Ticket}
+`, "QP", p)).Flows {
+		ids[f.Name] = f.ID
+	}
+	ticket, lookup := ids[p+" Ticket"], ids[p+" Lookup"]
+	a.call("POST", fmt.Sprintf("/api/structs/%d/records", ticket), map[string]any{"content": map[string]string{"key": "T-1"}}, http.StatusCreated, nil)
+	usersShare(a, lookup)
+	a.call("PUT", fmt.Sprintf("/api/flows/%d/owner", ticket), map[string]any{"kind": "user", "id": usersMeID(a)}, http.StatusOK, nil)
+	var links []link
+	a.call("GET", fmt.Sprintf("/api/links?flow=%d", lookup), nil, http.StatusOK, &links)
+	if len(links) != 1 || links[0].Query == nil {
+		t.Fatalf("links %+v", links)
+	}
+	path := fmt.Sprintf("/api/links/%d/query/preview", links[0].ID)
+	body := map[string]any{"query": links[0].Query}
+	var pv queryPreview
+	a.call("POST", path, body, http.StatusOK, &pv)
+	if len(pv.Records) != 1 || !strings.Contains(string(pv.Records[0].Content), "T-1") {
+		t.Errorf("Ada's preview %+v", pv)
+	}
+
+	usersSignIn(a, prov, bob)
+	a.call("GET", fmt.Sprintf("/api/links?flow=%d", lookup), nil, http.StatusOK, nil)
+	a.refused("POST", path, body, http.StatusForbidden, "you don't see the struct")
 }

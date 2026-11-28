@@ -230,25 +230,29 @@ type queryResult struct {
 	records string
 	matched int
 	more    bool
+	// The records in the list, in its order, as a preview shows them.
+	picked []queryCandidate
 }
 
 // A record a query may select: its id among its store's records, 0 for a
-// persistent object's stored instance, and what it holds.
+// persistent object's stored instance, its state and what it holds.
 type queryCandidate struct {
 	id      int64
+	state   string
 	content string
 }
 
 // The records of the object the query of a run in project selects, with
-// its search and like as filled in (fillQuery): what runs other than run
-// that ended done stored of it, or for a shared object its store's records
-// (see shared.go), but those leaveOut names. Only the project's.
-func queryRecords(ctx context.Context, db *sql.DB, project, run, object, store int64, q *linkQuery, search, like string, leaveOut map[int64]bool) (queryResult, error) {
+// its search, parsed, and like as filled in (fillQuery), a nil search for
+// none: what runs other than run that ended done stored of it, or for a
+// shared object its store's records (see shared.go), but those leaveOut
+// names. Only the project's.
+func queryRecords(ctx context.Context, db *sql.DB, project, run, object, store int64, q *linkQuery, search *searchNode, like string, leaveOut map[int64]bool) (queryResult, error) {
 	where, err := parseRule(q.Where)
 	if err != nil {
 		return queryResult{}, err
 	}
-	if store != 0 && search != "" {
+	if store != 0 && search != nil {
 		return searchRecords(ctx, db, store, q, search, like, where, leaveOut)
 	}
 	// Ranking, it reads the latest, as a search does, oldest then putting
@@ -260,7 +264,7 @@ func queryRecords(ctx context.Context, db *sql.DB, project, run, object, store i
 	var from, orderBy string
 	var args []any
 	if store != 0 {
-		from = "SELECT id, content FROM shared_records WHERE object_id = ? AND project_id = ? AND deleted_at IS NULL"
+		from = "SELECT id, state, content FROM shared_records WHERE object_id = ? AND project_id = ? AND deleted_at IS NULL"
 		args = []any{store, project}
 		if q.State != "" {
 			from += " AND state = ?"
@@ -268,7 +272,7 @@ func queryRecords(ctx context.Context, db *sql.DB, project, run, object, store i
 		}
 		orderBy = " ORDER BY updated_at " + order + ", id " + order
 	} else {
-		from = `SELECT 0, i.content FROM object_instances i JOIN runs r ON r.id = i.run_id
+		from = `SELECT 0, i.state, i.content FROM object_instances i JOIN runs r ON r.id = i.run_id
 			WHERE i.object_id = ? AND i.project_id = ? AND r.status = ? AND r.id <> ?`
 		args = []any{object, project, runDone, run}
 		if q.State != "" {
@@ -305,7 +309,7 @@ func queryRecords(ctx context.Context, db *sql.DB, project, run, object, store i
 		}
 		read++
 		var c queryCandidate
-		if err := rows.Scan(&c.id, &c.content); err != nil {
+		if err := rows.Scan(&c.id, &c.state, &c.content); err != nil {
 			return queryResult{}, err
 		}
 		if !json.Valid([]byte(c.content)) || leaveOut[c.id] || (len(where) > 0 && !where.holds(c.content)) {
@@ -329,20 +333,19 @@ func queryRecords(ctx context.Context, db *sql.DB, project, run, object, store i
 // The records of a shared struct's store its search, state and rule select,
 // but those leaveOut names, of the latest the Records page searches
 // (readRecordTable), so more past those.
-func searchRecords(ctx context.Context, db *sql.DB, store int64, q *linkQuery, search, like string, where rule, leaveOut map[int64]bool) (queryResult, error) {
+func searchRecords(ctx context.Context, db *sql.DB, store int64, q *linkQuery, n *searchNode, like string, where rule, leaveOut map[int64]bool) (queryResult, error) {
 	rt, err := readRecordTable(ctx, db, store)
 	if err != nil {
 		return queryResult{}, err
 	}
 	s := rt.table.search()
-	n := parseSearch(search)
 	var picked []queryCandidate
 	for i, rec := range rt.records {
 		content := string(rec.Content)
 		if (q.State != "" && rec.State != q.State) || leaveOut[rec.ID] || !s.matches(n, rt.table.rows[i]) || (len(where) > 0 && !where.holds(content)) {
 			continue
 		}
-		picked = append(picked, queryCandidate{rec.ID, content})
+		picked = append(picked, queryCandidate{rec.ID, rec.State, content})
 	}
 	// The table holds the latest first.
 	if q.Oldest {
@@ -367,12 +370,13 @@ func selected(picked []queryCandidate, q *linkQuery, like string, more bool) (qu
 		}
 		picked = ranked
 	}
+	cut := picked[:min(len(picked), q.limit())]
 	list := []json.RawMessage{}
-	for _, c := range picked[:min(len(picked), q.limit())] {
+	for _, c := range cut {
 		list = append(list, json.RawMessage(c.content))
 	}
 	b, err := json.Marshal(list)
-	return queryResult{records: string(b), matched: len(picked), more: more}, err
+	return queryResult{records: string(b), matched: len(picked), more: more, picked: cut}, err
 }
 
 // What a query names of what its process takes isn't there, so its step
@@ -521,7 +525,11 @@ func (w *walk) queried(id int64, given []runInput) ([]runInput, error) {
 					return nil, err
 				}
 			}
-			res, err := queryRecords(w.ctx, w.e.db, w.fr.project, w.run, qe.object, store, q, search, like, leaveOut)
+			var n *searchNode
+			if search != "" {
+				n = parseSearch(search)
+			}
+			res, err := queryRecords(w.ctx, w.e.db, w.fr.project, w.run, qe.object, store, q, n, like, leaveOut)
 			if err != nil {
 				return nil, err
 			}

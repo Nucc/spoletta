@@ -416,7 +416,10 @@ widen the search or raise the limit to hand it more. Both may name what the
 process takes by a plain link as `{@Object.attribute}`, or `{@Object}` for
 all it holds, filled in as the step starts: into a search as one quoted
 value, so don't quote it yourself; into `like` as the words it holds. A
-value of an object the process isn't given fails its step.
+value of an object the process isn't given fails its step. In the process
+panel, clicking the query's Search (or Try it on the stored records…)
+writes it beside the records a step starting now would be handed, in that
+order, with a sample to try for each value it names.
 
 A query with `like` **looks records up** rather than picking what the run
 works on: it leaves out the record its run picked, followed or was started

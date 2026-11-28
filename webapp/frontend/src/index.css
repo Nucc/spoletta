@@ -2667,6 +2667,152 @@ body {
   text-overflow: ellipsis;
 }
 
+/* A query's search, written in its dialog, which a click opens. */
+.query-link input.query-open-field {
+  cursor: pointer;
+}
+
+.query-link .query-try {
+  align-self: flex-start;
+}
+
+/* Writing a query beside the records it hands in: its settings on top, the
+   records below, scrolling on their own. */
+/* Over the review dialog's width, which comes later in this file. */
+.review-dialog.query-dialog {
+  width: calc(100vw - 64px);
+  max-width: none;
+  height: calc(100vh - 64px);
+}
+
+.query-dialog-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.query-dialog-fields .panel-row > .panel-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.query-dialog-fields .panel-note {
+  font-weight: 400;
+}
+
+/* Not a panel field, whose input rule would set the query bar's input in
+   another font than the coloured copy under it, leaving the caret behind. */
+.query-dialog-search {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.query-dialog-search .query-bar {
+  flex: none;
+  font-weight: 400;
+}
+
+.query-dialog-choices {
+  align-items: center;
+}
+
+.query-dialog-choices select {
+  width: auto;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 13px;
+  border: 1px solid #d8dee4;
+  border-radius: 6px;
+}
+
+.query-dialog-limit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.query-dialog-limit input {
+  width: 72px;
+  padding: 6px 8px;
+  font: inherit;
+  border: 1px solid #d8dee4;
+  border-radius: 6px;
+}
+
+.query-samples {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 12px 10px;
+  border: 1px solid #d8dee4;
+  border-radius: 8px;
+}
+
+.query-samples legend {
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.query-samples .panel-note {
+  margin: 0;
+}
+
+.query-sample {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.query-sample code {
+  flex: none;
+  min-width: 180px;
+}
+
+.query-sample input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  font: inherit;
+  border: 1px solid #d8dee4;
+  border-radius: 6px;
+}
+
+.query-dialog-records {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.query-dialog-records .panel-note,
+.query-dialog-records .panel-warning {
+  margin: 0;
+}
+
+.query-dialog-records .data-table-scroll {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+
+.query-dialog-cell {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.query-dialog-words {
+  color: #656d76;
+}
+
 
 /* Nodes are cards: an icon tile, a name with a subtitle, and buttons. OPM's
    shapes carry over as corners: a process is rounded as far as its height

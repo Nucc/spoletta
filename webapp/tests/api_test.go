@@ -323,6 +323,26 @@ type linkQuery struct {
 	Like   string `json:"like,omitempty"`
 }
 
+// What a query link's query would hand its process now, with samples for
+// the values it names (query_preview.go).
+type queryPreview struct {
+	Fields []string `json:"fields"`
+	Values []struct {
+		Key  string `json:"key"`
+		Name string `json:"name"`
+	} `json:"values"`
+	Records []struct {
+		ID      int64           `json:"id"`
+		State   string          `json:"state"`
+		Content json.RawMessage `json:"content"`
+		Words   []string        `json:"words"`
+	} `json:"records"`
+	Matched int    `json:"matched"`
+	More    bool   `json:"more"`
+	Problem string `json:"problem"`
+	NoWords bool   `json:"noWords"`
+}
+
 // An MCP server as the worker registers it with pi for one agent step.
 type mcpRunServer struct {
 	Name        string `json:"name"`

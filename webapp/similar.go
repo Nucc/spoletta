@@ -145,3 +145,19 @@ func likeOrder(texts []string, like string) []int {
 	slices.SortStableFunc(out, func(x, y int) int { return cmp.Compare(scores[y], scores[x]) })
 	return out
 }
+
+// The words of like that text says too, each once, in like's order: why a
+// record ranked where it did, as a query's preview shows it.
+func sharedWords(text, like string) []string {
+	said := map[string]bool{}
+	for _, w := range likeWords(text) {
+		said[w] = true
+	}
+	var out []string
+	for _, w := range likeWords(like) {
+		if said[w] && !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}

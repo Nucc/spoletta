@@ -643,8 +643,13 @@ func itemsCount(q quantity) string {
 }
 
 func quote(s string) string {
-	b, _ := json.Marshal(s)
-	return string(b)
+	// As written, so a rule's >= reads as >= rather than \u003e=; what
+	// shows a message in a page escapes it there.
+	var b strings.Builder
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	_ = e.Encode(s)
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 // Checks a reply of a process deciding states against the contract. Returns

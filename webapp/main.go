@@ -138,6 +138,7 @@ func main() {
 	registerTaskBoardPlayRoutes(mux, db)
 	registerObjectRoutes(mux, db)
 	registerQueryRoutes(mux, db)
+	registerQueryPreviewRoutes(mux, db)
 	registerPickRoutes(mux, db)
 	registerReferenceRoutes(mux, db)
 	registerStateRoutes(mux, db)

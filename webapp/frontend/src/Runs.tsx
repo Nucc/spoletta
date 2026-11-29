@@ -103,6 +103,7 @@ export const ORIGIN_LABELS: Record<RunOrigin, string> = {
   schedule: 'A schedule',
   api: 'The API',
   webhook: 'A webhook',
+  behaviour: 'A behaviour',
   rerun: 'A re-run',
   record: 'Records',
   run: 'Another run',
@@ -458,6 +459,10 @@ export function RunPanel({
         {run.startedBy && ` by ${run.startedBy}`}
         {run.apiKey && ` through the API key ${run.apiKey}`}
         {run.webhook !== null && ` for a delivery to ${webhookLabel(run.webhook)}`}
+        {run.behaviour !== null &&
+          (run.behaviour
+            ? ` by a behaviour of ${run.behaviour}${run.behaviourRecord !== null ? ` as its record #${run.behaviourRecord} changed` : ''}, storing nothing`
+            : ' by a behaviour since removed, storing nothing')}
         {run.finishedAt ? (
           ` · took ${formatDuration(run.startedAt, run.finishedAt)}`
         ) : (

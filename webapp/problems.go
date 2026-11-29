@@ -86,6 +86,9 @@ type problemFacts struct {
 	claudeDefault string
 	// The objects copies follow that are still there.
 	sources map[int64]bool
+	// The shared structs whose behaviours turned on run the flow, by their
+	// store, with their names; see behaviours.go.
+	behaviours map[int64]string
 }
 
 type serverFacts struct {
@@ -112,6 +115,7 @@ func boardProblems(s snapshot, f problemFacts) []problem {
 	c.queries()
 	c.keptRecords()
 	c.followed()
+	c.behaviours()
 	c.unreached()
 	c.branchRule()
 	out := []problem{}
@@ -177,9 +181,15 @@ func newProblemCheck(s snapshot, f problemFacts) *problemCheck {
 		}
 	}
 	// An object picking a record holds the one its run took from the
-	// start; see picks.go.
+	// start; see picks.go. So does the copy of a struct a behaviour's run
+	// is handed the record that changed in; see behaviours.go.
 	for _, o := range s.Objects {
 		if holdsRecord(o) && !f.module {
+			c.generated[o.ID] = true
+		}
+	}
+	for store := range f.behaviours {
+		if o, n := behaviourCopy(s, store); n == 1 {
 			c.generated[o.ID] = true
 		}
 	}
@@ -735,6 +745,23 @@ func (c *problemCheck) objects() {
 	}
 }
 
+// What keeps the flow from running as the behaviour of a struct it is, as a
+// behaviour changes nothing here (see behaviours.go): it yields what is
+// stored or shared, picks or follows a record, or has no one copy of the
+// struct to hand the record to. While the behaviour is on, the flow
+// publishes no version with it, so it is an error, which Run refuses too:
+// the flow is a behaviour or it changes things, until the behaviour is
+// turned off.
+func (c *problemCheck) behaviours() {
+	stores := slices.Sorted(maps.Keys(c.f.behaviours))
+	for _, store := range stores {
+		name := c.f.behaviours[store]
+		for _, p := range behaviourProblems(c.s, store, name) {
+			c.add(problemError, "behaviour", p.process, p.object, "%s Run and Publish refuse it while the behaviour is on; turning it off in the panel of %s lets them.", p.msg, quote(name))
+		}
+	}
+}
+
 // What is wrong with the objects picking a record each run works on (see
 // picks.go): one that can't pick, or a state it has no record in, takes
 // none, so what takes it never runs; a process generating it without
@@ -931,7 +958,7 @@ func problemErrors(ps []problem) []problem {
 // board_projects.go), and the roles are the project's.
 func loadProblemFacts(ctx context.Context, db *sql.DB, r *http.Request, workerURL string, flow int64, withModel bool, boards ...snapshot) (problemFacts, error) {
 	f := problemFacts{signIn: requestUser(r) != nil, servers: map[int64]serverFacts{}, flows: map[int64]bool{}, trashed: map[int64]bool{}, skills: map[int64]pickFacts{},
-		credentials: map[int64]pickFacts{}, roles: map[string]bool{}, sources: map[int64]bool{}}
+		credentials: map[int64]pickFacts{}, roles: map[string]bool{}, sources: map[int64]bool{}, behaviours: map[int64]string{}}
 	// The MCP servers, models and the worker's own configuration are the
 	// flow's project's.
 	var project int64
@@ -982,6 +1009,15 @@ func loadProblemFacts(ctx context.Context, db *sql.DB, r *http.Request, workerUR
 		if err != nil {
 			return f, err
 		}
+	}
+	// The structs whose behaviours run it, by their store, the struct's own
+	// object; see behaviours.go.
+	bs, err := flowBehaviours(ctx, db, flow)
+	if err != nil {
+		return f, err
+	}
+	for _, b := range bs {
+		f.behaviours[b.store] = b.structName
 	}
 	if len(sources) > 0 {
 		err := scanAll(ctx, db, "SELECT id FROM objects WHERE project_id = ? AND id IN "+placeholders(len(sources)), func(rows *sql.Rows) error {
@@ -1123,6 +1159,19 @@ func problemBoards(ctx context.Context, db *sql.DB, flow int64) (board snapshot,
 type flowProblems struct {
 	Problems  []problem         `json:"problems"`
 	Published *publishedProblem `json:"published"`
+	// The behaviours turned on that run the flow, which its board says it
+	// runs as; see behaviours.go.
+	Behaviours []boardBehaviour `json:"behaviours"`
+}
+
+// A behaviour turned on running the flow, as its board says it runs as one:
+// its struct, null when whoever asks doesn't see it, its name, and what
+// fires it.
+type boardBehaviour struct {
+	Struct *int64   `json:"struct"`
+	Name   string   `json:"name"`
+	States []string `json:"states"`
+	Fields []string `json:"fields"`
 }
 
 type publishedProblem struct {
@@ -1188,7 +1237,22 @@ func registerProblemRoutes(mux *http.ServeMux, db *sql.DB, workerURL string) {
 			serverError(w, err)
 			return
 		}
-		out := flowProblems{Problems: boardProblems(board, facts)}
+		out := flowProblems{Problems: boardProblems(board, facts), Behaviours: []boardBehaviour{}}
+		bs, err := flowBehaviours(ctx, db, id)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		for _, b := range bs {
+			bb := boardBehaviour{Name: b.structName, States: b.states, Fields: b.fields}
+			if access, err := flowAccess(ctx, db, requestUser(r), b.structID); err != nil {
+				serverError(w, err)
+				return
+			} else if access != "" {
+				bb.Struct = &b.structID
+			}
+			out.Behaviours = append(out.Behaviours, bb)
+		}
 		if publishedBoard != nil {
 			out.Published = &publishedProblem{Version: *version, Errors: problemErrors(boardProblems(*publishedBoard, facts))}
 			if out.Published.Errors == nil {

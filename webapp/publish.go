@@ -42,6 +42,10 @@ import (
 // A setup file is one board: exporting carries no version and nothing of
 // what is published, and importing over a flow changes its draft, leaving
 // what it published.
+//
+// A struct's behaviour turned on (behaviours.go) runs only the version its
+// flow published, which may change nothing here, so while one runs a flow
+// it publishes no version that would, and keeps publishing one.
 
 // The flow's version published, if any, with its board.
 func publishedBoard(ctx context.Context, tx *sql.Tx, flow int64) (*int64, snapshot, error) {
@@ -121,10 +125,37 @@ func publishedStateOf(ctx context.Context, tx *sql.Tx, flow int64) (publishedSta
 	return p, nil
 }
 
-// Marks a version of the flow as the one it published.
+// Why a version can't be published, said to whoever publishes it.
+type publishRefused string
+
+func (e publishRefused) Error() string { return string(e) }
+
+// Marks a version of the flow as the one it published, unless a behaviour
+// turned on runs the flow and couldn't run that version, as it would
+// change something here (behaviours.go): refused with publishRefused.
 func publishVersion(ctx context.Context, tx *sql.Tx, flow, version int64, by *int64) error {
+	if msg, err := behaviourPublishRefusal(ctx, tx, flow, version); err != nil {
+		return err
+	} else if msg != "" {
+		return publishRefused(msg)
+	}
 	_, err := tx.ExecContext(ctx, "UPDATE flows SET published_version_id = ?, published_at = CURRENT_TIMESTAMP(3), published_by = ? WHERE id = ?", version, by, flow)
 	return err
+}
+
+// Answers a refusal to publish as such, or any other error as the
+// server's; false if there was none.
+func publishFailed(w http.ResponseWriter, err error) bool {
+	var refused publishRefused
+	switch {
+	case err == nil:
+		return false
+	case errors.As(err, &refused):
+		http.Error(w, string(refused), http.StatusConflict)
+	default:
+		serverError(w, err)
+	}
+	return true
 }
 
 func registerPublishRoutes(mux *http.ServeMux, db *sql.DB) {
@@ -158,8 +189,7 @@ func registerPublishRoutes(mux *http.ServeMux, db *sql.DB) {
 			http.Error(w, notInStruct, http.StatusBadRequest)
 			return
 		}
-		if err := publishVersion(ctx, tx, f, id, requestUserID(r)); err != nil {
-			serverError(w, err)
+		if publishFailed(w, publishVersion(ctx, tx, f, id, requestUserID(r))) {
 			return
 		}
 		p, err := publishedStateOf(ctx, tx, f)
@@ -175,10 +205,18 @@ func registerPublishRoutes(mux *http.ServeMux, db *sql.DB) {
 	})
 
 	// Stops publishing a version of the flow, whose runs take its board as
-	// it is again.
+	// it is again; refused while a behaviour turned on runs it, as that
+	// runs only the version published (behaviours.go).
 	mux.HandleFunc("DELETE /api/versions/published", func(w http.ResponseWriter, r *http.Request) {
 		f, ok := flowParam(w, r)
 		if !ok {
+			return
+		}
+		if msg, err := behaviourUnpublishRefusal(r.Context(), db, f); err != nil {
+			serverError(w, err)
+			return
+		} else if msg != "" {
+			http.Error(w, msg, http.StatusConflict)
 			return
 		}
 		res, err := db.ExecContext(r.Context(), "UPDATE flows SET published_version_id = NULL, published_at = NULL, published_by = NULL WHERE id = ?", f)

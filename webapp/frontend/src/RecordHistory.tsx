@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { getRecordChanges, type FieldChange, type RecordChange, type RecordChanges } from './api'
+import { FiringLine } from './Behaviours'
 import { AgentIcon, ConnectorIcon, FlowIcon, HumanIcon, LockIcon, PencilIcon, ScriptIcon } from './icons'
 import { formatTime } from './Runs'
 import { pageHash } from './address'
@@ -7,7 +8,8 @@ import { pageHash } from './address'
 // A shared record's history in its dialog, newest first: each change the
 // state it moved to and from, what made it (a process of a run, linked to
 // the run, inside a procedure's run if one made it, decided by whom, or a
-// person by hand), when, and each field it changed, before and after, with
+// person by hand), when, each field it changed, before and after, and the
+// behaviours of its struct it fired, as they ran or why they didn't, with
 // the whole record as it stood then a click away. Over it, the record's
 // state now and how many changes it had since it began; only the list
 // scrolls. See record_changes.go.
@@ -202,6 +204,15 @@ function Entry({ c, latest, fields, onNavigate }: { c: RecordChange; latest: boo
         </div>
         <Origin c={c} onNavigate={onNavigate} />
         <Changed c={c} />
+        {c.fired.length > 0 && (
+          <ul className="record-history-fired" aria-label="Behaviours it fired">
+            {c.fired.map((f) => (
+              <li key={f.id}>
+                ↪ {f.flowName || 'A flow you don’t see'}, a behaviour: <FiringLine f={f} onNavigate={onNavigate} />
+              </li>
+            ))}
+          </ul>
+        )}
         {!first && (
           <>
             <button type="button" className="link-button record-history-then" aria-expanded={then} onClick={() => setThen((t) => !t)}>

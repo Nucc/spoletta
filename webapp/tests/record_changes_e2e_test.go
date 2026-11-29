@@ -31,6 +31,8 @@ type recordChange struct {
 	Process       string          `json:"process"`
 	ProcessKind   string          `json:"processKind"`
 	By            string          `json:"by"`
+	// The struct's behaviours the change fired; see behaviours_e2e_test.go.
+	Fired []firingView `json:"fired"`
 }
 
 // A record's changes, the latest first.

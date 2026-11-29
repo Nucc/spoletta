@@ -523,7 +523,9 @@ func registerRerunRoutes(mux *http.ServeMux, db *sql.DB, eng *engine) {
 			}
 			p.values[o] = value{content: content, state: p.values[o].state}
 		}
-		// A re-run of a flow process's run is another run of it in the same run.
+		// A re-run of a flow process's run is another run of it in the same
+		// run, and one of a behaviour's run is the behaviour's, storing
+		// nothing; see behaviours.go.
 		starts, err := json.Marshal(p.starts)
 		if err != nil {
 			serverError(w, err)
@@ -531,8 +533,8 @@ func registerRerunRoutes(mux *http.ServeMux, db *sql.DB, eng *engine) {
 		}
 		if _, err := tx.ExecContext(r.Context(),
 			`UPDATE runs SET parent_run_id = ?, process_ref = ?, process_name = ?, item_key = ?,
-				rerun_of = ?, rerun_from = ?, rerun_from_name = ?, starts = ?, record_id = ? WHERE id = ?`,
-			src.Parent, src.Process, src.ProcessName, src.ItemKey, src.ID, p.process, p.name, starts, src.Record, nr.id); err != nil {
+				rerun_of = ?, rerun_from = ?, rerun_from_name = ?, starts = ?, record_id = ?, behaviour_id = ? WHERE id = ?`,
+			src.Parent, src.Process, src.ProcessName, src.ItemKey, src.ID, p.process, p.name, starts, src.Record, src.behaviourID, nr.id); err != nil {
 			serverError(w, err)
 			return
 		}

@@ -258,8 +258,10 @@ export type Link = {
   at: { x: number; y: number } | null
 }
 
-// Requests changing what isn't a board, which leave boards' histories be.
+// Requests changing what isn't a board, which leave boards' histories be:
+// those under these paths, and a struct's behaviours.
 const NOT_BOARDS = ['/api/history', '/api/me', '/api/runs', '/api/schedules', '/api/webhooks', '/api/api-keys', '/api/mcp-servers', '/api/users', '/api/teams', '/api/model-keys', '/api/model-providers', '/api/model-default', '/api/credentials', '/api/taskboards', '/api/projects', '/api/git-token', '/api/limits', '/api/instance']
+const notBoard = (url: string) => NOT_BOARDS.some((p) => url.startsWith(p)) || /^\/api\/structs\/\d+\/behaviours(?=$|[/?])/.test(url)
 
 // Every request to /api/ names the project of the page making it in this
 // header, so each tab works in its own (see docs/PROJECTS.md); signing in
@@ -537,7 +539,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const method = init?.method ?? 'GET'
   let res: Response
   try {
-    if (method === 'GET' || NOT_BOARDS.some((p) => url.startsWith(p))) {
+    if (method === 'GET' || notBoard(url)) {
       res = await send(url, init)
     } else {
       const sent = send(url, init)
@@ -778,6 +780,18 @@ export type FlowProblems = {
   // The version the flow published and its errors, as schedules, the API
   // and runs on records run it; null when none is published.
   published: { version: number; errors: Problem[] } | null
+  // The struct behaviours turned on that run the flow, which its board says
+  // it runs as; see behaviours.go.
+  behaviours: BoardBehaviour[]
+}
+
+// A behaviour turned on running a flow, as its board says: the struct,
+// null when one doesn't see it, its name, and what fires it.
+export type BoardBehaviour = {
+  struct: number | null
+  name: string
+  states: string[]
+  fields: string[]
 }
 
 export function getProblems(flow: number): Promise<FlowProblems> {
@@ -937,6 +951,9 @@ export type RecordChange = {
   processKind: string
   // The person who edited it or decided the step, empty without sign-in.
   by: string
+  // The behaviours of its struct the change fired, as they ran or why
+  // they didn't; see behaviours.go.
+  fired: BehaviourFiring[]
 }
 
 // A record's history: the record as it stands, its struct's fields in the
@@ -946,6 +963,72 @@ export type RecordChanges = { record: SharedRecord; fields: string[]; changes: R
 // The record's history, the latest change first.
 export function getRecordChanges(struct: number, record: number): Promise<RecordChanges> {
   return request(`/api/structs/${struct}/records/${record}/changes`)
+}
+
+// A firing of a struct's behaviour by a change of one of its records:
+// waiting for the record to settle and earlier firings on it to end,
+// started as a run, or skipped, saying why; see behaviours.go.
+export type BehaviourFiring = {
+  id: number
+  behaviour: number
+  // The flow it runs, null with an empty name when not seen.
+  flow: number | null
+  flowName: string
+  record: number
+  change: number
+  status: 'pending' | 'started' | 'skipped'
+  reason?: string
+  run: number | null
+  runStatus?: FlowRunStatus
+  at: string
+}
+
+// A behaviour of a shared struct: a flow run on a record whenever it enters
+// one of the states named, or one of the fields named changes, or, naming
+// neither, on any change, to tell another system; it changes nothing here.
+export type Behaviour = {
+  id: number
+  struct: number
+  flow: number
+  // The flow's name, empty when not seen (hidden).
+  flowName: string
+  hidden: boolean
+  states: string[]
+  fields: string[]
+  enabled: boolean
+  // Whose its runs are, empty without sign-in.
+  by: string
+  // Why its firings wouldn't start now, if so.
+  problem?: string
+  // Its latest firings, the latest first.
+  latest: BehaviourFiring[]
+}
+
+// A flow a behaviour may run, and why it can't be one, if it can't.
+export type BehaviourFlow = { id: number; name: string; problem?: string }
+
+// A struct's behaviours, and with flows the flows one may run, with why
+// the struct takes none, if it doesn't.
+export type Behaviours = { behaviours: Behaviour[]; flows: BehaviourFlow[]; problem?: string }
+
+export type BehaviourFields = { flow: number; states: string[]; fields: string[]; enabled: boolean }
+
+export function getBehaviours(struct: number, flows = true): Promise<Behaviours> {
+  return request(`/api/structs/${struct}/behaviours${flows ? '' : '?flows=0'}`)
+}
+
+export function addBehaviour(struct: number, fields: BehaviourFields): Promise<Behaviour> {
+  return request(`/api/structs/${struct}/behaviours`, { method: 'POST', body: JSON.stringify(fields) })
+}
+
+// Changes a behaviour; naming only whether it is on turns it on or off as it
+// is, which turning off never refuses, its flow in the trash too.
+export function updateBehaviour(struct: number, id: number, fields: BehaviourFields | { enabled: boolean }): Promise<Behaviour> {
+  return request(`/api/structs/${struct}/behaviours/${id}`, { method: 'PUT', body: JSON.stringify(fields) })
+}
+
+export function deleteBehaviour(struct: number, id: number): Promise<void> {
+  return request(`/api/structs/${struct}/behaviours/${id}`, { method: 'DELETE' })
 }
 
 // A task board: shared structs' records in columns, each column a struct
@@ -1854,6 +1937,11 @@ export type FlowRun = {
   // The shared record a person started it on, if one did; its queries of
   // the record's store read that record alone.
   record: number | null
+  // The name of the struct whose behaviour started it, empty once the
+  // behaviour is removed, null for a run no behaviour started; with the
+  // record it was started on, null once the behaviour is removed.
+  behaviour: string | null
+  behaviourRecord: number | null
   // For a trial: the process a person tried in it, which alone ran; see
   // TrialDialog.
   trialOf: number | null
@@ -2054,9 +2142,10 @@ export async function previewSchedule(cron: string, timezone: string): Promise<{
 export type RunStanding = 'running' | 'waiting' | 'done' | 'failed' | 'interrupted' | 'terminated'
 
 // How a run started: by a person with the Run button, a schedule, the API,
-// a webhook, as a re-run of another, on records a person picked, or in
-// another run (a flow process's board, an item of a list, a subflow).
-export type RunOrigin = 'person' | 'schedule' | 'api' | 'webhook' | 'rerun' | 'record' | 'run' | 'trial'
+// a webhook, a struct's behaviour, as a re-run of another, on records a
+// person picked, or in another run (a flow process's board, an item of a
+// list, a subflow).
+export type RunOrigin = 'person' | 'schedule' | 'api' | 'webhook' | 'behaviour' | 'rerun' | 'record' | 'run' | 'trial'
 
 // What narrows the run list; each picks any of its values, none for all,
 // but for how runs started, where none is every way but a trial of one
@@ -2070,6 +2159,7 @@ export const RUN_PAGE = 200
 export function runOrigin(r: FlowRun): RunOrigin {
   if (r.trialOf !== null) return 'trial'
   if (r.rerunOf !== null) return 'rerun'
+  if (r.behaviour !== null) return 'behaviour'
   if (r.record !== null) return 'record'
   if (r.apiKey) return 'api'
   if (r.webhook !== null) return 'webhook'

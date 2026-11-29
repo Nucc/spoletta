@@ -40,6 +40,13 @@ type prbProblems struct {
 		Version int64        `json:"version"`
 		Errors  []prbProblem `json:"errors"`
 	} `json:"published"`
+	// The behaviours turned on running the flow; see behaviours.go.
+	Behaviours []struct {
+		Struct *int64   `json:"struct"`
+		Name   string   `json:"name"`
+		States []string `json:"states"`
+		Fields []string `json:"fields"`
+	} `json:"behaviours"`
 }
 
 type prbProblem struct {

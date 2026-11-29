@@ -582,6 +582,10 @@ type run struct {
 	Webhook *string `json:"webhook"`
 	// The shared record a person started it on, if one did.
 	Record *int64 `json:"record"`
+	// The struct whose behaviour started it, if one did, empty once the
+	// behaviour is removed, with the record it was started on.
+	Behaviour       *string `json:"behaviour"`
+	BehaviourRecord *int64  `json:"behaviourRecord"`
 	// For a trial: the process a person tried in it.
 	TrialOf     *int64     `json:"trialOf"`
 	TrialOfName string     `json:"trialOfName"`

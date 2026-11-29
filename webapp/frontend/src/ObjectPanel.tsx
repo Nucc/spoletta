@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { inProject, listTaskStructs, pickStates, type AttributePatch, type AttributeType, type FlowObject, type ObjectAttribute, type ObjectFollow, type ObjectPick, type ObjectState, type Relation, type TaskStruct } from './api'
+import { CopyBehaviours, StructBehaviours } from './Behaviours'
 import { Data } from './Data'
 import { AggregationIcon, ExhibitionIcon, GeneralizationIcon, TableIcon, TrashIcon, ZoomInIcon } from './icons'
 import { pickText } from './ObjectNode'
@@ -369,6 +370,15 @@ export default function ObjectPanel({
               <TableIcon /> Show its records
             </a>
           )}
+          {shared && (
+            <StructBehaviours
+              struct={flow}
+              name={name}
+              states={states.map((s) => s.name)}
+              fields={fields.filter((f) => !f.inherited).map((f) => f.name)}
+              editable={editable}
+            />
+          )}
         </>
       )}
       {!owner && !human && !structRoot && shared && (
@@ -384,6 +394,7 @@ export default function ObjectPanel({
           <TableIcon /> Show its records
         </a>
       )}
+      {!owner && !human && !structRoot && shared && module && <CopyBehaviours struct={module.id} structName={module.name} />}
       {!owner && !human && !structRoot && shared && object?.parent === null && !quantity.many && (
         <>
           <div className="help-head">

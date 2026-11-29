@@ -834,8 +834,8 @@ func registerVersionRoutes(mux *http.ServeMux, db *sql.DB) {
 				serverError(w, err)
 				return
 			}
-			if err := publishVersion(ctx, tx, f, v.ID, requestUserID(r)); err != nil {
-				serverError(w, err)
+			// Refused, the version saved goes back too.
+			if publishFailed(w, publishVersion(ctx, tx, f, v.ID, requestUserID(r))) {
 				return
 			}
 		}

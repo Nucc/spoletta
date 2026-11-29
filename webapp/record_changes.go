@@ -93,12 +93,13 @@ func topRun(ctx context.Context, db querier, run int64) (int64, error) {
 // when it is the latest, takes this one in, such as the state the step's
 // rules gave the record after it wrote it, and goes once the record is as it
 // was before the step. Nothing is noted when the record is as its latest
-// change left it, or was deleted.
+// change left it, or was deleted. The behaviours of the record's struct the
+// change fires are noted with it; see behaviours.go.
 func noteRecordChange(ctx context.Context, tx *sql.Tx, record int64, by recordChanger, kind string) error {
 	var content, state string
-	var project int64
-	err := tx.QueryRowContext(ctx, "SELECT content, state, project_id FROM shared_records WHERE id = ? AND deleted_at IS NULL FOR UPDATE", record).
-		Scan(&content, &state, &project)
+	var project, store int64
+	err := tx.QueryRowContext(ctx, "SELECT content, state, project_id, object_id FROM shared_records WHERE id = ? AND deleted_at IS NULL FOR UPDATE", record).
+		Scan(&content, &state, &project, &store)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -125,23 +126,43 @@ func noteRecordChange(ctx context.Context, tx *sql.Tx, record int64, by recordCh
 		return err
 	}
 	same := func(c change) bool { return c.state == state && sameContent(c.content, content) }
+	now := recordVersion{content: content, state: state}
+	// The record as the change before the one noted left it; none for its
+	// first.
+	before := func(i int) *recordVersion {
+		if len(last) <= i {
+			return nil
+		}
+		return &recordVersion{content: last[i].content, state: last[i].state}
+	}
 	if len(last) > 0 && by.step != 0 && last[0].step.Valid && last[0].step.Int64 == by.step {
 		if len(last) > 1 && same(last[1]) {
-			_, err := tx.ExecContext(ctx, "DELETE FROM record_changes WHERE id = ?", last[0].id)
+			if _, err := tx.ExecContext(ctx, "DELETE FROM record_changes WHERE id = ?", last[0].id); err != nil {
+				return err
+			}
+			return unfireBehaviours(ctx, tx, last[0].id)
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE record_changes SET content = ?, state = ?, changed_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
+			content, state, last[0].id); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "UPDATE record_changes SET content = ?, state = ?, changed_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
-			content, state, last[0].id)
-		return err
+		return fireBehaviours(ctx, tx, project, store, record, last[0].id, before(1), now, true)
 	}
 	if len(last) > 0 && same(last[0]) {
 		return nil
 	}
 	// In the record's project, which is the changer's.
-	_, err = tx.ExecContext(ctx, `INSERT INTO record_changes (record_id, content, state, kind, run_id, top_run_id, step_id, process_name, step_kind, user_id, project_id)
+	res, err := tx.ExecContext(ctx, `INSERT INTO record_changes (record_id, content, state, kind, run_id, top_run_id, step_id, process_name, step_kind, user_id, project_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		record, content, state, kind, nullID(by.run), nullID(by.top), nullID(by.step), by.process, by.kind, nullID(by.user), project)
-	return err
+	if err != nil {
+		return err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return err
+	}
+	return fireBehaviours(ctx, tx, project, store, record, id, before(0), now, false)
 }
 
 // Whether two contents of a record hold the same: alike as JSON, whatever
@@ -247,6 +268,9 @@ type recordChange struct {
 	// without sign-in, or when the person doesn't see the flow the step ran
 	// in.
 	By string `json:"by"`
+	// The behaviours of its struct the change fired, as they ran or why
+	// they didn't; see behaviours.go.
+	Fired []behaviourFiring `json:"fired"`
 }
 
 // A record's history: the record as it stands now, the fields its struct
@@ -317,10 +341,22 @@ func loadRecordChanges(ctx context.Context, db *sql.DB, u *user, store, record i
 		return &n.Int64
 	}
 	out.More = len(rows) > maxRecordChanges
+	firings, err := loadFirings(ctx, db, u, "f.record_id = ? ORDER BY f.id", record)
+	if err != nil {
+		return out, err
+	}
+	fired := map[int64][]behaviourFiring{}
+	for _, f := range firings {
+		fired[f.Change] = append(fired[f.Change], f)
+	}
 	for i := range rows[:min(len(rows), maxRecordChanges)] {
 		x := rows[i]
 		c := x.change
 		c.Content = json.RawMessage(asItem(x.content))
+		c.Fired = fired[c.ID]
+		if c.Fired == nil {
+			c.Fired = []behaviourFiring{}
+		}
 		var before *string
 		if i+1 < len(rows) {
 			before = &rows[i+1].content

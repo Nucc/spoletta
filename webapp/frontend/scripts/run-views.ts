@@ -77,6 +77,8 @@ function run(id: number, steps: RunStep[], objects: Partial<RunObject>[] = []): 
     apiKey: '',
     webhook: null,
     record: null,
+    behaviour: null,
+    behaviourRecord: null,
     trialOf: null,
     trialOfName: '',
     startedAt: at(0),
@@ -210,6 +212,15 @@ check(
     'webhook',
     'webhook',
   ])
+  check(
+    "a behaviour's run, even once it is removed, and a re-run of one",
+    [
+      runOrigin({ ...real, behaviour: 'Ticket', behaviourRecord: 4 }),
+      runOrigin({ ...real, behaviour: '', behaviourRecord: null }),
+      runOrigin({ ...real, behaviour: 'Ticket', rerunOf: 19 }),
+    ],
+    ['behaviour', 'behaviour', 'rerun'],
+  )
   const all = { status: [], started: [] }
   check('trials are listed only when asked for', [runMatches(trial, all), runMatches(real, all), runMatches(trial, { status: [], started: ['trial'] })], [
     false,

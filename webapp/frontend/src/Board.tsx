@@ -102,6 +102,7 @@ import { Sidebar, SidebarGroup } from './Sidebar'
 import { SharedRecords } from './Records'
 import { NoteDialog, VersionPanel } from './Versions'
 import { ProblemCount, type Refusal } from './Problems'
+import { BehaviourOf } from './Behaviours'
 import { COMPACT_TOOLBAR, NARROW_TOOLBAR, PHONE_TOOLBAR, RunButton, ToolbarMenu, useMedia, type ToolbarItem } from './Toolbar'
 import { BlocksHint, BoardTips, EmptyBoardGuide, useHints, type BoardTip } from './Hints'
 import Presence from './Presence'
@@ -4034,6 +4035,7 @@ export default function Board({
             onError={report}
           />
         </h1>
+        {!structBoard && problems && <BehaviourOf behaviours={problems.behaviours} />}
         {!compactToolbar && (
           <div className="toolbar-arrange">
             {!structBoard && (

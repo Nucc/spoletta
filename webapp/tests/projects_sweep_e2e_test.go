@@ -196,6 +196,15 @@ flows:
             - name: Deep
               kind: script
               script: deep
+  - name: MK Sync
+    start: {next: Push}
+    objects:
+      - copyOf: {flow: MK Ticket}
+    processes:
+      - name: Push
+        kind: script
+        script: push
+        takes: [{object: MK Ticket, role: instrument}]
 `)
 }
 
@@ -246,6 +255,7 @@ func buildSweepSide(t *testing.T, a *app, db *sql.DB, label string) *sweepSide {
 	s.ids["changes"] = prImported(t, res, m+" Change")
 	s.ids["procedure"] = prImported(t, res, m+" Summarise")
 	s.ids["flow"] = prImported(t, res, m+" Work")
+	s.ids["sync"] = prImported(t, res, m+" Sync")
 	work := s.ids["flow"]
 	prSave(a, s.ids["procedure"])
 	v := pubPublish(a, work, m+" version")
@@ -305,6 +315,13 @@ func buildSweepSide(t *testing.T, a *app, db *sql.DB, label string) *sweepSide {
 		map[string]any{"name": "Open", "struct": s.ids["changes"], "query": "state:open"},
 	}}, http.StatusOK, nil)
 	s.ids["taskboard"] = b.ID
+	// A behaviour of the tickets, turned off, so the runs moving them start
+	// none.
+	var bh struct {
+		ID int64 `json:"id"`
+	}
+	a.call("POST", fmt.Sprintf("/api/structs/%d/behaviours", s.ids["struct"]), map[string]any{"flow": s.ids["sync"], "states": []string{"review"}, "enabled": false}, http.StatusCreated, &bh)
+	s.ids["behaviour"] = bh.ID
 	trashed := a.newFlow(m + " trashed")
 	a.call("DELETE", fmt.Sprintf("/api/flows/%d", trashed.ID), nil, http.StatusNoContent, nil)
 	s.ids["trashed"] = trashed.ID
@@ -349,7 +366,7 @@ var sweepParamKinds = map[string]string{
 	"mcp-servers": "server", "credentials": "credential", "skills": "skill", "commands": "command",
 	"api-keys": "apikey", "records": "record", "samples": "sample", "trash": "trashed", "projects": "project",
 	"model-keys": "env", "model-providers": "provider", "egress-hosts": "host", "templates": "template",
-	"mcp": "server", "hooks": "token",
+	"mcp": "server", "hooks": "token", "behaviours": "behaviour",
 }
 
 // Kinds named by a name of the request's own project, or of the
@@ -483,6 +500,8 @@ func sweepBody(t *testing.T, pattern string, side, guard *sweepSide) map[string]
 		return map[string]any{"follows": map[string]any{"object": side.id(t, "copy"), "attribute": "ticket"}}
 	case pattern == "PUT /api/links/{id}/states":
 		return map[string]any{"states": []int64{side.id(t, "state")}}
+	case pattern == "POST /api/structs/{id}/behaviours" || pattern == "PUT /api/structs/{id}/behaviours/{behaviour}":
+		return map[string]any{"flow": g.id(t, "sync"), "states": []string{"review"}, "enabled": false}
 	}
 	return map[string]any{
 		"flow": g.id(t, "flow"), "from": g.id(t, "flow"), "process": g.id(t, "process"), "processes": []int64{g.id(t, "process")},

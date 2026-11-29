@@ -23,7 +23,14 @@ import (
 // subflow processes run, and objectName the structs' objects copies named
 // for themselves are instances of; either may be nil.
 func opl(s snapshot, flowName, objectName func(int64) string) string {
-	o := oplWriter{s: s, flowName: flowName, objectName: objectName,
+	return oplWith(s, flowName, objectName, nil)
+}
+
+// The OPL of a board, as opl, with the sentences behaviours gives for each
+// copy of a shared struct, by its store and quoted name, saying what
+// triggers the struct's behaviours (see behaviours.go); nil for none.
+func oplWith(s snapshot, flowName, objectName func(int64) string, behaviours func(store int64, name string) []string) string {
+	o := oplWriter{s: s, flowName: flowName, objectName: objectName, behaviours: behaviours,
 		objects: map[int64]snapshotObject{}, processes: map[int64]process{},
 		states: map[int64]objectState{}, linkStates: map[int64][]int64{}}
 	for _, ob := range s.Objects {
@@ -46,6 +53,7 @@ type oplWriter struct {
 	s          snapshot
 	flowName   func(int64) string
 	objectName func(int64) string
+	behaviours func(int64, string) []string
 	objects    map[int64]snapshotObject
 	processes  map[int64]process
 	states     map[int64]objectState
@@ -179,6 +187,11 @@ func (o *oplWriter) objectSentences(ob snapshotObject, indent string) {
 	}
 	if ob.Store != nil {
 		o.line(indent, "%s is shared, so every flow using it reads and writes the same records.", name)
+		if o.behaviours != nil {
+			for _, b := range o.behaviours(*ob.Store, name) {
+				o.line(indent, "%s", b)
+			}
+		}
 	}
 	if ob.Pick != nil {
 		o.line(indent, "%s", pickPhrase(name, ob.Pick))
@@ -396,7 +409,7 @@ func (o *oplWriter) processSentences(p process, indent string) {
 }
 
 // The OPL of a flow as it is now.
-func flowOPL(ctx context.Context, db *sql.DB, flow int64) (string, error) {
+func flowOPL(ctx context.Context, db *sql.DB, flow int64, behaviours func(int64, string) []string) (string, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return "", err
@@ -406,7 +419,7 @@ func flowOPL(ctx context.Context, db *sql.DB, flow int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return opl(s, func(id int64) string { return flowNameOf(ctx, db, id) }, func(id int64) string { return objectNameOf(ctx, db, id) }), nil
+	return oplWith(s, func(id int64) string { return flowNameOf(ctx, db, id) }, func(id int64) string { return objectNameOf(ctx, db, id) }, behaviours), nil
 }
 
 // The name of an object, or "" if there is none by that id.
@@ -427,7 +440,7 @@ func flowNameOf(ctx context.Context, db *sql.DB, id int64) string {
 	return name
 }
 
-func registerOPLRoutes(mux *http.ServeMux, db *sql.DB) {
+func registerOPLRoutes(mux *http.ServeMux, db *sql.DB, signIn bool) {
 	mux.HandleFunc("GET /api/flows/{id}/opl", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil {
@@ -438,7 +451,7 @@ func registerOPLRoutes(mux *http.ServeMux, db *sql.DB) {
 			http.Error(w, "flow not found", http.StatusNotFound)
 			return
 		}
-		text, err := flowOPL(r.Context(), db, id)
+		text, err := flowOPL(r.Context(), db, id, behaviourSentences(r.Context(), db, requestUser(r), signIn))
 		if err != nil {
 			serverError(w, err)
 			return

@@ -53,6 +53,13 @@ type run struct {
 	Webhook *string `json:"webhook"`
 	// The shared record a person started it on, if one did; see record_runs.go.
 	Record *int64 `json:"record"`
+	// The name of the struct whose behaviour started it, if one did, empty
+	// once the behaviour is removed; null for a run no behaviour started.
+	// With the record it was started on, null once the behaviour is
+	// removed. See behaviours.go.
+	Behaviour       *string `json:"behaviour"`
+	BehaviourRecord *int64  `json:"behaviourRecord"`
+	behaviourID     *int64
 	// For a trial: the process a person tried in it, kept after it is
 	// deleted; see trials.go.
 	TrialOf     *int64     `json:"trialOf"`
@@ -63,7 +70,9 @@ type run struct {
 
 // What scanRun reads of a run, selected from runs unaliased, which runWaiting
 // refers to.
-var runColumns = "id, flow_id, status, status = '" + runRunning + "' AND " + runWaiting + ", version_id, parent_run_id, process_ref, process_name, rerun_of, rerun_from, rerun_from_name, item_key, schedule_id, " + userLabelColumn("started_by") + ", COALESCE((SELECT k.name FROM api_keys k WHERE k.id = api_key_id), ''), CASE WHEN webhook_id IS NOT NULL THEN COALESCE((SELECT h.name FROM webhooks h WHERE h.id = webhook_id), '') END, record_id, trial_of, trial_of_name, started_at, finished_at"
+var runColumns = "id, flow_id, status, status = '" + runRunning + "' AND " + runWaiting + ", version_id, parent_run_id, process_ref, process_name, rerun_of, rerun_from, rerun_from_name, item_key, schedule_id, " + userLabelColumn("started_by") + ", COALESCE((SELECT k.name FROM api_keys k WHERE k.id = api_key_id), ''), CASE WHEN webhook_id IS NOT NULL THEN COALESCE((SELECT h.name FROM webhooks h WHERE h.id = webhook_id), '') END, record_id, " +
+	"CASE WHEN behaviour_id IS NOT NULL THEN COALESCE((SELECT bs.name FROM behaviours b JOIN flows bs ON bs.id = b.struct_id WHERE b.id = behaviour_id), '') END, " +
+	"(SELECT bf.record_id FROM behaviour_firings bf WHERE bf.run_id = runs.id LIMIT 1), behaviour_id, trial_of, trial_of_name, started_at, finished_at"
 
 // The tokens a step's model calls took in, those read from the provider's
 // cache among them, and gave out, and what they cost in dollars, as the
@@ -127,7 +136,7 @@ func runUsage(ctx context.Context, db *sql.DB, run int64) (map[int64]*stepUsage,
 }
 
 func scanRun(row interface{ Scan(...any) error }, rn *run) error {
-	return row.Scan(&rn.ID, &rn.Flow, &rn.Status, &rn.Waiting, &rn.Version, &rn.Parent, &rn.Process, &rn.ProcessName, &rn.RerunOf, &rn.RerunFrom, &rn.RerunFromName, &rn.ItemKey, &rn.Schedule, &rn.StartedBy, &rn.APIKey, &rn.Webhook, &rn.Record, &rn.TrialOf, &rn.TrialOfName, &rn.StartedAt, &rn.FinishedAt)
+	return row.Scan(&rn.ID, &rn.Flow, &rn.Status, &rn.Waiting, &rn.Version, &rn.Parent, &rn.Process, &rn.ProcessName, &rn.RerunOf, &rn.RerunFrom, &rn.RerunFromName, &rn.ItemKey, &rn.Schedule, &rn.StartedBy, &rn.APIKey, &rn.Webhook, &rn.Record, &rn.Behaviour, &rn.BehaviourRecord, &rn.behaviourID, &rn.TrialOf, &rn.TrialOfName, &rn.StartedAt, &rn.FinishedAt)
 }
 
 // A step is one execution of a process in a run. A process can run several
@@ -375,6 +384,13 @@ func finishStepOnce(ctx context.Context, db *sql.DB, b *runBoard, stepID int64, 
 	// process's: the processes inside it stored what it generates. Nor does
 	// a trial's, which real runs mustn't see; see trials.go.
 	if runStatus != runRunning || kind == kindFlow || trial {
+		return nil, tx.Commit()
+	}
+	// Nor does a step of a run a behaviour started, or of one inside it, as
+	// a behaviour changes nothing here; see behaviours.go.
+	if quiet, err := behaviourRun(ctx, tx, runID); err != nil {
+		return nil, err
+	} else if quiet {
 		return nil, tx.Commit()
 	}
 

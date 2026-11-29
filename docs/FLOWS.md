@@ -788,6 +788,59 @@ repositories:
     its column, as the column's dialog does. So a flow with no arrow out
     leaves its records where they were, stuck, and wants an output link
     into the next state.
+  - A shared struct mirroring another system's records, a Jira ticket or a
+    pull request, can keep that system up to date with **behaviours**, set
+    in its object's panel on the struct's board: each runs a flow on a
+    record whenever it **enters** one of the states it names, or one of the
+    **fields** it names changes, or, naming neither, on **any change**,
+    whatever changed it, a flow's run, a person's decision or a hand edit on
+    the Records page. So moving the Jira issue to In Progress once the
+    ticket enters `in progress` is said once, on the struct, rather than in
+    every flow that moves tickets. Adding a record fires none: a behaviour
+    updates what the other system has already, so filing the issue stays
+    with the flow making the ticket, which keeps its key.
+    - The flow is a job flow with **one copy of the struct on its top
+      board**, handed the record as the change left it, in its state, as
+      an object given over the API is: the start's processes get it, and a
+      process with an event link from that state runs, so one flow can
+      move the issue a different way for each state, a script per state.
+      Take the copy plainly, as an instrument; don't query it.
+    - A behaviour **changes nothing here**: it only tells the other system.
+      Its flow yields nothing shared or stored and picks and follows no
+      record, and its runs, and every run inside them, such as a procedure a
+      subflow process calls, store nothing whatever their boards say. So a
+      behaviour never sets off another, nor itself, and leaves the record's
+      state, history and task boards be.
+    - A behaviour runs only the **version its flow published**, so editing
+      the flow's board changes nothing it does until it is published.
+      Turning one on needs a version published that changes nothing here.
+      While it is on, the flow's board says **Behaviour of** the struct
+      beside its name, linking to it, and holds to it: what would change
+      something here is an error on the board, so Run refuses the board and
+      Publish refuses it, an older version that would is refused too, and
+      the flow can't stop publishing. To make the flow change things after
+      all, turn the behaviour off in the struct's panel first; one turned
+      off runs nothing, and turning it off is never refused.
+    - Each change firing one waits two seconds for the record to settle
+      (the state a step's rules give it after it wrote it is the same
+      change), then runs once no earlier firing of that behaviour on that
+      record is waiting or going, so the other system hears of changes in
+      order. Its runs are whoever added it's, or last changed its flow or
+      turned it on, on the version the flow published; one that can't
+      start, as its flow is in the trash, is skipped. The record's
+      **History** tab shows under each change the behaviours it fired, with
+      their runs or why they didn't run; the run list's **A behaviour**
+      picks their runs.
+    - If a webhook brings the other system's changes back into the
+      records, name the fields to push, never one the other system sets on
+      every update (its updated time): a push brings a new one back, which
+      fires the behaviour again. Writing back what the record holds
+      changes nothing, so fires nothing.
+    - The OPL of every board with a copy of the struct says what triggers
+      each, as `"Jira ticket" entering "in progress" triggers a behaviour of
+      its struct, "Move Jira issue", which tells another system and changes
+      nothing here.`, and the copy's panel lists them. Behaviours aren't in
+      versions or the setup file.
 - Deleting a flow, procedure or struct moves it to the **trash**, from
   where those who may change it restore it, for 30 days by default. While
   it is there it runs nothing and exports nowhere: a subflow process running

@@ -6900,6 +6900,98 @@ input.record-field-name {
   margin-bottom: 8px;
 }
 
+/* What a flow's board says beside its name while a struct's behaviour
+   runs it, the struct linked; see BehaviourOf in Behaviours.tsx. */
+.behaviour-of {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: #0550ae;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: #ddf4ff;
+  border: 1px solid #54aeff;
+  border-radius: 999px;
+}
+
+.behaviour-of .tab-link {
+  font-weight: 600;
+  color: inherit;
+}
+
+/* A shared struct's behaviours in its object's panel, and those of a
+   copy's struct, read-only; see Behaviours.tsx. */
+.behaviours {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 8px;
+}
+
+.behaviour-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.behaviours.panel-note .behaviour-list {
+  gap: 2px;
+  padding-left: 16px;
+  list-style: disc;
+}
+
+.behaviour-list > li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.behaviours > .behaviour-list > li:not(:has(.behaviour-form)) {
+  padding: 6px 8px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+}
+
+.behaviour-list > li.off {
+  color: #656d76;
+}
+
+.behaviour-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.behaviour-form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #f6f8fa;
+}
+
+.behaviour-form .panel-row {
+  gap: 8px;
+}
+
+/* The behaviours a change of a record fired, under it in its history. */
+.record-history-fired {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: #656d76;
+}
+
 .data-picker summary {
   display: inline-flex;
   align-items: center;

@@ -9,7 +9,7 @@ You draw the process on a board: what the work is about, the states it goes
 through, and what moves it on. Spoletta runs it on your own servers, giving
 each agent one job, known inputs and a contract for what it hands back.
 
-[![The Spoletta demo on YouTube](https://img.youtube.com/vi/XBfD4u-G6xM/maxresdefault.jpg)](https://www.youtube.com/watch?v=XBfD4u-G6xM)
+[![A run of Review pull request: three reviewer agents check the change at once, while the security reviewer's conversation streams in the run's panel](docs/images/review-run.png)](https://www.youtube.com/watch?v=XBfD4u-G6xM)
 
 ▶ **[Watch the demo](https://www.youtube.com/watch?v=XBfD4u-G6xM)** (4
 minutes). An agent implements a change and opens its pull request. Three
@@ -44,6 +44,11 @@ Watch a run on the board as it goes, lay it out on a timeline, or put it
 beside another run to see where the two parted.
 → [Debugging a run](https://spoletta.com/docs/debugging)
 
+![An agent's terminal: the tests it wrote pass, it pushes the branch, opens the pull request and hands it in, beside the files it changed](docs/images/agent-terminal.png)
+
+*An agent at work. The tests it wrote pass, so it pushes the branch, opens
+the pull request and hands it in. The files it changed are listed beside.*
+
 **"It failed at step nine, so we start again."** Re-run an ended run from
 any process, editing what that process takes. What came before it is kept.
 Before a flow depends on a process, try that process alone on inputs you
@@ -72,6 +77,11 @@ Slack, with reminders while it waits. Past a time limit, the review is handed
 on or fails over to a handler you drew.
 → [People in the loop](https://spoletta.com/docs/people)
 
+![The engineer's approval: the reviewers' findings summed up beside the pull request, to approve or send back with instructions](docs/images/engineer-approval.png)
+
+*The engineer's turn. The three reviews are summed up beside the pull
+request, to approve it or send it back with instructions.*
+
 **"Nobody knows which tickets are already being worked on."** Work outlives
 any one run. A ticket or a pull request is a shared record with its state
 and full history, and every flow reads and writes the same records, so the
@@ -81,6 +91,11 @@ that takes records in its state, and marks any record that gets stuck.
 → [Structs](https://spoletta.com/docs/structs),
 [Task boards](https://spoletta.com/docs/task-boards)
 
+![A task board of pull requests: a column for each state, with the flows that move them between states drawn above the columns](docs/images/task-board.png)
+
+*Pull requests on a task board, a column per state. Above the columns are the
+flows that move them from one state to the next.*
+
 **"Changing the process means rewording a prompt and hoping."** Every save
 is a version, and you can diff any two. Schedules, webhooks and the API run
 the version you published while you go on editing the draft. The whole setup
@@ -89,6 +104,11 @@ assistant changes the board from a description of what you want, then
 highlights what it changed.
 → [Versions](https://spoletta.com/docs/versions),
 [The flow assistant](https://spoletta.com/docs/assistant)
+
+![The assistant beside the review flow: asked for a performance reviewer, it added one, and the board highlights the eight changes](docs/images/assistant.png)
+
+*Asked for a performance reviewer, the assistant added one and said what it
+did. The board highlights what changed.*
 
 **"We're not handing an agent our keys."** Agents and scripts never hold a
 model key or a service's secret. They reach models, MCP servers and your

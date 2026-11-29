@@ -337,6 +337,7 @@ export function RunPanel({
   onAsk,
   onOpenReview,
   reviewFormFor,
+  onPromptApplied,
   settingsOf,
   limitOf,
   onChanged,
@@ -371,6 +372,11 @@ export function RunPanel({
   // naming it, which has the assistant told it; absent for those who may
   // not ask, and for a run of another flow.
   onAsk?: (question: string) => void
+  // Says a prompt an analysis of an agent step suggested was applied to the
+  // board, which the board then shows; absent for those who may not analyze
+  // a step or apply what it suggests, and for a run of another flow, whose
+  // process isn't on this board. See RunAnalysis.tsx.
+  onPromptApplied?: () => void
   // What opens the review a waiting step of the process asks for in the
   // middle of the screen again, once it was closed; none when the board
   // doesn't show the process.
@@ -550,6 +556,7 @@ export function RunPanel({
                 onAsk={
                   onAsk && s.status === 'error' ? () => onAsk(`Why did ${s.processName} fail in run #${run.id}?`) : undefined
                 }
+                onPromptApplied={onPromptApplied}
                 onOpenReview={
                   s.status === 'waiting' && (s.kind === 'human' || s.kind === 'loop') && s.process !== null
                     ? onOpenReview?.(s.process)
@@ -660,6 +667,7 @@ function Step({
   onAsk,
   onOpenReview,
   reviewForm,
+  onPromptApplied,
   settings,
   limit,
   version,
@@ -679,6 +687,9 @@ function Step({
   onRerun?: () => void
   // For a failed step: asks the flow's assistant why it failed.
   onAsk?: () => void
+  // Says a prompt its analysis suggested was applied to the board; absent
+  // for whoever may not analyze the step.
+  onPromptApplied?: () => void
   // For a step waiting for a person: opens what it asks in the middle of the
   // screen, and the form deciding it, which shows what it takes, here.
   onOpenReview?: () => void
@@ -906,7 +917,7 @@ function Step({
         )}
         {/* Outside the step, whose details close as it ends and would hide
             the dialog while it stays modal. */}
-        {terminal && createPortal(<StepTerminal run={run} step={s} onClose={() => setTerminal(false)} />, document.body)}
+        {terminal && createPortal(<StepTerminal run={run} step={s} onPromptApplied={onPromptApplied} onClose={() => setTerminal(false)} />, document.body)}
         {s.followUps.map((f) => (
           <FollowUpItem key={f.id} run={run} step={s.id} followUp={f} changes={changes} onChanged={onChanged} />
         ))}
@@ -962,7 +973,7 @@ const CALL_LINE = /^calls /
 
 // How long a step or run still going has gone, of its limit if it has one,
 // ticking each second.
-function Elapsed({ since, limit }: { since: string; limit?: number }) {
+export function Elapsed({ since, limit }: { since: string; limit?: number }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 1000)

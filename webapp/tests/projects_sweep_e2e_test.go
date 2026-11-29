@@ -344,6 +344,9 @@ func buildSweepSide(t *testing.T, a *app, db *sql.DB, label string) *sweepSide {
 		return len(s.FollowUps) == 1 && s.FollowUps[0].Status == stepDone
 	})
 	s.ids["donerun"], s.ids["donestep"], s.ids["followup"] = d.ID, write.ID, fu.ID
+	// And an analysis of its agent's step.
+	a.call("POST", fmt.Sprintf("/api/runs/%d/steps/%d/analysis", d.ID, write.ID), nil, http.StatusCreated, nil)
+	s.ids["analysis"] = analysisOver(a, d.ID, write.ID).ID
 
 	// A run waiting on its review, commented on.
 	waiting := a.startRun(work)
@@ -366,7 +369,7 @@ var sweepParamKinds = map[string]string{
 	"mcp-servers": "server", "credentials": "credential", "skills": "skill", "commands": "command",
 	"api-keys": "apikey", "records": "record", "samples": "sample", "trash": "trashed", "projects": "project",
 	"model-keys": "env", "model-providers": "provider", "egress-hosts": "host", "templates": "template",
-	"mcp": "server", "hooks": "token", "behaviours": "behaviour",
+	"mcp": "server", "hooks": "token", "behaviours": "behaviour", "analyses": "analysis",
 }
 
 // Kinds named by a name of the request's own project, or of the
@@ -402,10 +405,10 @@ func sweepPath(t *testing.T, pattern string, side *sweepSide) (string, bool) {
 			ids = true
 		case sweepOwnNames[kind]:
 			segs[i] = side.names[kind]
-		case kind == "step" && strings.Contains(pattern, "/followups"):
+		case kind == "step" && (strings.Contains(pattern, "/followups") || strings.HasSuffix(pattern, "/analysis")):
 			segs[i] = fmt.Sprint(side.id(t, "donestep"))
 			ids = true
-		case kind == "run" && strings.Contains(pattern, "/followups"):
+		case kind == "run" && (strings.Contains(pattern, "/followups") || strings.HasSuffix(pattern, "/analysis")):
 			segs[i] = fmt.Sprint(side.id(t, "donerun"))
 			ids = true
 		default:
@@ -502,6 +505,10 @@ func sweepBody(t *testing.T, pattern string, side, guard *sweepSide) map[string]
 		return map[string]any{"states": []int64{side.id(t, "state")}}
 	case pattern == "POST /api/structs/{id}/behaviours" || pattern == "PUT /api/structs/{id}/behaviours/{behaviour}":
 		return map[string]any{"flow": g.id(t, "sync"), "states": []string{"review"}, "enabled": false}
+	case pattern == "POST /api/processes/{id}/analyses/{analysis}/apply":
+		// Against a prompt the process never had, so applying its own
+		// analysis is refused as one changed on the board meanwhile.
+		return map[string]any{"prompt": "Swept.", "seen": "a prompt it never had"}
 	}
 	return map[string]any{
 		"flow": g.id(t, "flow"), "from": g.id(t, "flow"), "process": g.id(t, "process"), "processes": []int64{g.id(t, "process")},
@@ -741,6 +748,9 @@ func TestProjectsSweepEveryRoute(t *testing.T) {
 	a.worker.onAgent("Assistant", func(context.Context, agentRun) runResult {
 		return runResult{Error: "the sweep asks the assistant nothing"}
 	})
+	// A step's analysis suggests a prompt, applied only against the one the
+	// process has.
+	a.worker.onAgent(analystName, func(context.Context, agentRun) runResult { return analysisReply("Write a short draft of the ticket.") })
 	one := buildSweepSide(t, a, db, "One")
 	two := buildSweepSide(t, a, db, "Two")
 	olga := usersNewPerson("Olga")

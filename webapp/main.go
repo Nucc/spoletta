@@ -218,6 +218,7 @@ func main() {
 	registerSetupRoutes(mux, db)
 	registerTemplateRoutes(mux, db)
 	registerAssistantRoutes(mux, db, workerURL)
+	registerAnalysisRoutes(mux, db, workerURL)
 	registerAgentRoutes(mux, db, workerURL)
 	registerFileRoutes(mux)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {

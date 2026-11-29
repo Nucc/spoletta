@@ -116,6 +116,33 @@ export function diffLines(a: string, b: string): { a: DiffLine[]; b: DiffLine[] 
   return wrap(mid)
 }
 
+// A line of a prompt beside its rewrite: kept, taken out or put in.
+export type ChangedLine = { mark: ' ' | '-' | '+'; text: string }
+
+// The two prompts as one list of lines, those taken out before those put in
+// where they differ, in the order the longest run of lines they share
+// leaves them.
+export function unified(before: string, after: string): ChangedLine[] {
+  const { a, b } = diffLines(before, after)
+  const out: ChangedLine[] = []
+  let i = 0
+  let j = 0
+  while (i < a.length || j < b.length) {
+    while (i < a.length && a[i].differs) out.push({ mark: '-', text: a[i++].text })
+    while (j < b.length && b[j].differs) out.push({ mark: '+', text: b[j++].text })
+    if (i < a.length && j < b.length) {
+      out.push({ mark: ' ', text: b[j].text })
+      i++
+      j++
+    } else {
+      // What is left on one side alone differs.
+      while (i < a.length) out.push({ mark: '-', text: a[i++].text })
+      while (j < b.length) out.push({ mark: '+', text: b[j++].text })
+    }
+  }
+  return out
+}
+
 // A JSON value's fields, if it is an object with any; else null.
 export function fieldsOf(text: string): Record<string, unknown> | null {
   try {

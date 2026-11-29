@@ -185,6 +185,8 @@ func endStopped(ctx context.Context, db *sql.DB, timeout time.Duration) error {
 		WHERE status = 'active' AND ` + orphaned("replica_id"), "assistant's replies"},
 		{`UPDATE run_step_followups SET status = 'error', error = 'The server stopped before this finished.', finished_at = CURRENT_TIMESTAMP(3)
 		WHERE status = 'active' AND ` + orphaned("replica_id"), "follow-ups"},
+		{`UPDATE step_analyses SET status = 'error', error = 'The server stopped before this finished.', finished_at = CURRENT_TIMESTAMP(3)
+		WHERE status = 'active' AND ` + orphaned("replica_id"), "steps' analyses"},
 	} {
 		res, err := db.ExecContext(ctx, s.query)
 		if err != nil {

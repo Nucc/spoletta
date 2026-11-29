@@ -1199,9 +1199,10 @@ func renderRecent(rr recentRuns) string {
 	return b.String()
 }
 
-// The tags the assistant's prompt wraps what it is given in, which what
-// runs produced may not open or close.
-var promptTags = regexp.MustCompile(`(?i)<(/?)(runs|run|recent_runs|current_setup|referred|skills|commands|credentials|conversation|message|setup_format|flows_guide|your_reply)\b`)
+// The tags the assistant's prompt, and a step's analysis's
+// (step_analysis.go), wrap what they are given in, which what runs produced
+// may not open or close.
+var promptTags = regexp.MustCompile(`(?i)<(/?)(runs|run|recent_runs|current_setup|referred|skills|commands|credentials|conversation|message|setup_format|flows_guide|your_reply|process_prompt|process_settings|sent_prompt|outcome|tool_stats|timeline|follow_ups)\b`)
 
 // What runs produced, with the prompt's tags taken out of it.
 func defuseTags(s string) string {

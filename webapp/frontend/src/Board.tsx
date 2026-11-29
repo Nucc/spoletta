@@ -3060,6 +3060,14 @@ export default function Board({
   // it, to send while the run stays open on its version.
   const [asking, setAsking] = useState<{ question: string; seq: number } | null>(null)
   const askAbout = useCallback((question: string) => setAsking((a) => ({ question, seq: (a?.seq ?? 0) + 1 })), [])
+  // A prompt a step's analysis suggested, applied to the board: the board
+  // as it is, if shown, loads again, rather than send its process's old
+  // prompt with a later change; one showing a run's version loads it once
+  // the run closes. The board is no longer the version published, if it was.
+  const promptApplied = useCallback(() => {
+    if (shownVersion === null) loadBoard().catch(report)
+    refreshVersions()
+  }, [shownVersion, loadBoard, report, refreshVersions])
   const showAssistantChanges = useCallback((version: number) => {
     setCompare({ from: version, to: null, assistant: true })
     setDiffListed(true)
@@ -4541,6 +4549,7 @@ export default function Board({
             onRerun={viewOnly ? undefined : setRerunning}
             onTryAgain={viewOnly ? undefined : setTrying}
             onAsk={viewOnly || runDetail.flow !== flowId ? undefined : askAbout}
+            onPromptApplied={viewOnly || runDetail.flow !== flowId ? undefined : promptApplied}
             onOpenReview={(process) =>
               nodes.some((n) => n.type === 'process' && n.id === String(process) && n.data.review)
                 ? () => setReviewId(String(process))

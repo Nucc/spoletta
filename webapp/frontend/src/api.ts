@@ -2434,6 +2434,63 @@ export function getStepChanges(run: number, id: number): Promise<RepoChanges[]> 
   return request(`/api/runs/${run}/steps/${id}/changes`)
 }
 
+// What an analysis of an agent step found: a model read what the step did,
+// turn by turn with how long each took, beside its process's prompt as the
+// run's version had it, and says how that prompt could change for later
+// runs to get there sooner, cheaper or more surely; see step_analysis.go.
+export type AnalysisFinding = {
+  title: string
+  // What in the run shows it, what to change, and what changing it gains.
+  evidence: string
+  advice: string
+  gain: string
+}
+
+export type StepAnalysis = {
+  id: number
+  run: number
+  step: number
+  status: 'active' | 'done' | 'error'
+  // The model it runs on, '' for the default.
+  model: string
+  // The process's prompt as the run had it, which it read.
+  basedOn: string
+  summary: string
+  findings: AnalysisFinding[]
+  // The prompt rewritten, '' when it suggests no change; and what of the
+  // prompt the app fills in as a step starts that the rewrite lacks.
+  prompt: string
+  dropped: string[]
+  error: string
+  createdBy: string
+  createdAt: string
+  finishedAt: string | null
+  appliedAt: string | null
+  appliedBy: string
+  // The process on the board while it is there and an agent, which the
+  // rewrite applies to, and its prompt there now.
+  process: number | null
+  boardPrompt: string
+}
+
+// The step's latest analysis, null for none.
+export function getStepAnalysis(run: number, step: number): Promise<StepAnalysis | null> {
+  return request(`/api/runs/${run}/steps/${step}/analysis`)
+}
+
+// Starts analyzing an agent step that is over; it goes on in the server.
+export function analyzeStep(run: number, step: number): Promise<StepAnalysis> {
+  return request(`/api/runs/${run}/steps/${step}/analysis`, { method: 'POST' })
+}
+
+// Sets the process's prompt to the analysis's rewrite, or the person's edit
+// of it, unless the prompt on the board is no longer the one they saw beside
+// it. Under the process's path, so the board records it in its history, as
+// its own edits.
+export function applyStepAnalysis(process: number, analysis: number, prompt: string, seen: string): Promise<StepAnalysis> {
+  return request(`/api/processes/${process}/analyses/${analysis}/apply`, { method: 'POST', body: JSON.stringify({ prompt, seen }) })
+}
+
 // Ends a run where it is; steps still going are cancelled.
 export function stopRun(id: number): Promise<FlowRun> {
   return request(`/api/runs/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'interrupted' }) })

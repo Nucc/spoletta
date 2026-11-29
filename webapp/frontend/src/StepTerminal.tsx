@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import AnalysisDialog from './RunAnalysis'
 import { getRunLogs, getStepChanges, getStepOutput, recordsCut, type AgentMessage, type OutputChunk, type RunLogLine, type FileChange, type MessageBlock, type RepoChanges, type RunStep, type StepMessage } from './api'
 import { formatTime, formatUsage, STEP_LABELS, useStepMessages } from './Runs'
 import { ExpandIcon } from './icons'
@@ -21,9 +23,24 @@ import { harnessOf, withHarness } from './harness'
 // was started. The worker hands Claude Code's conversation on as pi's, its
 // tools named as pi's (worker/claude_stream.go), so both read the same here.
 // The run's panel shows the same screen, smaller, in the step (StepScreen).
-export default function StepTerminal({ run, step, onClose }: { run: number; step: RunStep; onClose: () => void }) {
+// An agent's step, once over, can be analyzed from here, for how its
+// process's prompt could spare later runs what slowed or failed this one
+// (RunAnalysis.tsx), by whoever may change the flow: onPromptApplied, which
+// a suggested prompt applied to the board calls, says they may.
+export default function StepTerminal({
+  run,
+  step,
+  onPromptApplied,
+  onClose,
+}: {
+  run: number
+  step: RunStep
+  onPromptApplied?: () => void
+  onClose: () => void
+}) {
   const ref = useRef<HTMLDialogElement>(null)
   const t = useTerminal(run, step)
+  const [analyzing, setAnalyzing] = useState(false)
 
   useEffect(() => {
     const dialog = ref.current
@@ -52,14 +69,34 @@ export default function StepTerminal({ run, step, onClose }: { run: number; step
             {step.usage && ` · ${formatUsage(step.usage)}`}
           </span>
         </h2>
-        <button className="panel-close" onClick={onClose} aria-label="Close">
-          ×
-        </button>
+        <div className="panel-header-actions">
+          {onPromptApplied && step.kind === 'agent' && (
+            <button
+              className="panel-header-button"
+              onClick={() => setAnalyzing(true)}
+              disabled={t.going}
+              title={
+                t.going
+                  ? 'Analyze the run once the step is over'
+                  : 'Have a model read what the agent did, call by call, and suggest how its prompt could get there sooner, cheaper or more surely'
+              }
+            >
+              Analyze run
+            </button>
+          )}
+          <button className="panel-close" onClick={onClose} aria-label="Close">
+            ×
+          </button>
+        </div>
       </header>
       <div className={`terminal-body${step.branch ? ' with-files' : ''}`}>
         <Screen step={step} t={t} className="terminal-screen" />
         {step.branch && <ChangedFiles run={run} step={step} messages={t.messages} going={t.going} />}
       </div>
+      {/* Over the terminal, which stays open under it. */}
+      {analyzing &&
+        onPromptApplied &&
+        createPortal(<AnalysisDialog run={run} step={step} onApplied={onPromptApplied} onClose={() => setAnalyzing(false)} />, document.body)}
     </dialog>
   )
 }

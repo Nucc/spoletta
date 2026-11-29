@@ -6,7 +6,7 @@
 // Node 22.6 or later to load TypeScript.
 
 import { runMatches, runOrigin, type FlowRunDetail, type RunObject, type RunStep } from '../src/api.ts'
-import { diffLines, pairObjects, pairProcesses, pairSteps } from '../src/compare.ts'
+import { diffLines, pairObjects, pairProcesses, pairSteps, unified } from '../src/compare.ts'
 import { elapsedText, formatSpan, lanesOf, scaleOf, shown, stretchesOf, ticksOf, type Bar } from '../src/timeline.ts'
 import { agentRows, atDefault, canUseRows, canUseSummary, changedSummary, durationText, limitRows, settingGroups, settingsRows, waitRows } from '../src/stepSettings.ts'
 
@@ -190,6 +190,13 @@ check(
     [false, false, false, true],
   ])
   check('the same text differs nowhere', diffLines('x\ny', 'x\ny').a.some((l) => l.differs), false)
+  // A prompt beside its rewrite, as a step's analysis shows it (RunAnalysis.tsx).
+  check(
+    'a rewrite as lines kept, taken out and put in',
+    unified('Find the ticket.\nSummarize it.\nBe brief.', 'Call jira_search for the ticket.\nSummarize it.\nBe brief.\nName its key.').map((l) => l.mark + l.text),
+    ['-Find the ticket.', '+Call jira_search for the ticket.', ' Summarize it.', ' Be brief.', '+Name its key.'],
+  )
+  check('a rewrite the same as the prompt changes nothing', unified('a\nb', 'a\nb').every((l) => l.mark === ' '), true)
 }
 
 // A trial of one process alone: its one step is the timeline's one lane,

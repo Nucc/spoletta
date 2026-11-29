@@ -627,7 +627,7 @@ func sweepSettled(t *testing.T, db *sql.DB, project int64) map[string]string {
 // Rows of the project naming the other's things where no key checks them:
 // a process's servers, skills, credentials, connector and procedure, a
 // copy's store, a reference's struct, records a run took or was started
-// on, runs inside or of another, a record's struct.
+// on, runs inside or of another, a trial's process, a record's struct.
 func sweepCrossReferences(t *testing.T, db *sql.DB, project, other int64) []string {
 	t.Helper()
 	var found []string
@@ -641,14 +641,18 @@ func sweepCrossReferences(t *testing.T, db *sql.DB, project, other int64) []stri
 			AND JSON_CONTAINS(COALESCE(JSON_EXTRACT(p.settings, '$.credentials'), JSON_ARRAY()), CAST(c.id AS JSON)) WHERE p.project_id = ?`,
 		"a subflow process running another project's procedure": `SELECT COUNT(*) FROM processes p JOIN flows f ON f.project_id = ?
 			AND JSON_EXTRACT(p.settings, '$.flow') = f.id WHERE p.project_id = ?`,
-		"an object keeping another project's store":            `SELECT COUNT(*) FROM objects o JOIN objects s ON s.id = o.store_id AND s.project_id = ? WHERE o.project_id = ?`,
-		"an attribute referring to another project's struct":   `SELECT COUNT(*) FROM object_attributes a JOIN objects s ON s.id = a.ref_id AND s.project_id = ? WHERE a.project_id = ?`,
-		"a record of another project's struct":                 `SELECT COUNT(*) FROM shared_records r JOIN objects s ON s.id = r.object_id AND s.project_id = ? WHERE r.project_id = ?`,
-		"a record taken by a run of another project":           `SELECT COUNT(*) FROM taken_records tr JOIN shared_records r ON r.id = tr.record_id AND r.project_id = ? WHERE tr.project_id = ?`,
-		"a board's run on another project's record":            `SELECT COUNT(*) FROM task_board_runs tr JOIN shared_records r ON r.id = tr.record_id AND r.project_id = ? WHERE tr.project_id = ?`,
-		"a run on another project's record":                    `SELECT COUNT(*) FROM runs x JOIN shared_records r ON r.id = x.record_id AND r.project_id = ? WHERE x.project_id = ?`,
-		"a run inside, re-running or trying another project's": `SELECT COUNT(*) FROM runs x JOIN runs o ON o.id IN (x.parent_run_id, x.rerun_of, x.trial_of) AND o.project_id = ? WHERE x.project_id = ?`,
-		"a step's run in another project":                      `SELECT COUNT(*) FROM run_steps s JOIN runs o ON o.id = s.child_run_id AND o.project_id = ? WHERE s.project_id = ?`,
+		"an object keeping another project's store":          `SELECT COUNT(*) FROM objects o JOIN objects s ON s.id = o.store_id AND s.project_id = ? WHERE o.project_id = ?`,
+		"an attribute referring to another project's struct": `SELECT COUNT(*) FROM object_attributes a JOIN objects s ON s.id = a.ref_id AND s.project_id = ? WHERE a.project_id = ?`,
+		"a record of another project's struct":               `SELECT COUNT(*) FROM shared_records r JOIN objects s ON s.id = r.object_id AND s.project_id = ? WHERE r.project_id = ?`,
+		"a record taken by a run of another project":         `SELECT COUNT(*) FROM taken_records tr JOIN shared_records r ON r.id = tr.record_id AND r.project_id = ? WHERE tr.project_id = ?`,
+		"a board's run on another project's record":          `SELECT COUNT(*) FROM task_board_runs tr JOIN shared_records r ON r.id = tr.record_id AND r.project_id = ? WHERE tr.project_id = ?`,
+		"a run on another project's record":                  `SELECT COUNT(*) FROM runs x JOIN shared_records r ON r.id = x.record_id AND r.project_id = ? WHERE x.project_id = ?`,
+		"a run inside or re-running another project's":       `SELECT COUNT(*) FROM runs x JOIN runs o ON o.id IN (x.parent_run_id, x.rerun_of) AND o.project_id = ? WHERE x.project_id = ?`,
+		// A trial names the process it tried, not a run, so it is matched
+		// against processes: against runs it would match one of the other
+		// project's that happens to have the same id.
+		"a trial of another project's process": `SELECT COUNT(*) FROM runs x JOIN processes p ON p.id = x.trial_of AND p.project_id = ? WHERE x.project_id = ?`,
+		"a step's run in another project":      `SELECT COUNT(*) FROM run_steps s JOIN runs o ON o.id = s.child_run_id AND o.project_id = ? WHERE s.project_id = ?`,
 	} {
 		var n int
 		if err := db.QueryRow(q, other, project).Scan(&n); err != nil {

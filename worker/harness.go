@@ -173,7 +173,7 @@ func runAgent(ctx context.Context, h harness, run runRequest, timeout time.Durat
 		return runResult{Error: "write the prompt: " + err.Error()}
 	}
 	spec := sandboxSpec{
-		Cmd: c.cmd, Stdin: promptFile, Dir: cwd, Env: c.env, Graceful: true, Egress: run.Egress.proxy(),
+		Cmd: c.cmd, Stdin: promptFile, Dir: cwd, Env: c.env, Graceful: true, Egress: run.Egress.proxy(), Log: l.infof,
 		// What the agent writes, besides its working directory: its result,
 		// its files, and what its harness keeps, such as its session.
 		Mounts: append([]mount{{Path: cwd}, {Path: private, ReadOnly: true}, {Path: out}}, c.mounts...),
@@ -202,7 +202,7 @@ func runAgent(ctx context.Context, h harness, run runRequest, timeout time.Durat
 	}
 	switch {
 	case errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:
-		return runResult{Output: output, Error: timedOut(timeout, short, run.Git)}
+		return runResult{Output: output, Error: timedOut(timeout, short, run.Git) + waitedForRoom(err)}
 	case ctx.Err() != nil:
 		return runResult{Output: output, Error: "cancelled"}
 	case err != nil:

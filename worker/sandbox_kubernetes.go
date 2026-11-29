@@ -17,6 +17,12 @@ package main
 // step's pod on the worker's node, unless SANDBOX_SAME_NODE is false. The
 // worker runs as the steps' user, so what it makes is theirs.
 //
+// A pod goes through the scheduler, which holds it pending while no node it
+// may run on has room for it, and the step waits for room for 2 minutes at
+// most, within its time limit, saying so in its log; one the kubelet or a
+// resource quota turns away before it ran is made again every 5 seconds
+// meanwhile (see start).
+//
 // The network is the cluster's to fence: steps' pods carry the label
 // spoletta.sandbox/network, webapp for those that may reach the webapp and
 // offline for those that may reach nothing, which network policies (in
@@ -73,7 +79,20 @@ type kubeSandbox struct {
 	client                     *http.Client
 	// The worker's directories that are claims, by where they are mounted.
 	claims map[string]claimPart
+	// The worker's own pod's tolerations, which a step's pod on its node
+	// takes too, so it may go where the worker went.
+	tolerations []json.RawMessage
 }
+
+// How often the worker reads a step's pod while it starts, and while the
+// cluster has no room for it; how long it pauses before making a pod again
+// that was turned away; and how long a step waits for room at most.
+var (
+	kubePoll     = 500 * time.Millisecond
+	kubeRoomPoll = 2 * time.Second
+	kubeRetry    = 5 * time.Second
+	kubeRoomWait = 2 * time.Minute
+)
 
 func newKubeSandbox(ctx context.Context) (sandbox, error) {
 	c, err := readContainerConfig()
@@ -110,8 +129,9 @@ func newKubeSandbox(ctx context.Context) (sandbox, error) {
 	}
 	var pod struct {
 		Spec struct {
-			NodeName   string `json:"nodeName"`
-			Containers []struct {
+			NodeName    string            `json:"nodeName"`
+			Tolerations []json.RawMessage `json:"tolerations"`
+			Containers  []struct {
 				VolumeMounts []struct {
 					Name      string `json:"name"`
 					MountPath string `json:"mountPath"`
@@ -130,7 +150,7 @@ func newKubeSandbox(ctx context.Context) (sandbox, error) {
 		return nil, fmt.Errorf("read the worker's own pod %q (POD_NAME): %w", s.self, err)
 	}
 	if os.Getenv("SANDBOX_SAME_NODE") != "false" {
-		s.node = pod.Spec.NodeName
+		s.node, s.tolerations = pod.Spec.NodeName, pod.Spec.Tolerations
 	}
 	claimOf := map[string]string{}
 	for _, v := range pod.Spec.Volumes {
@@ -298,7 +318,8 @@ func (s *kubeSandbox) remove(name string, grace int) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	err := s.call(ctx, http.MethodDelete, s.pods()+"/"+name, map[string]any{"gracePeriodSeconds": grace, "propagationPolicy": "Background"}, nil)
-	if err != nil && !strings.HasPrefix(err.Error(), "404") {
+	var refused apiError
+	if err != nil && !(errors.As(err, &refused) && refused.code == http.StatusNotFound) {
 		log.Printf("worker: delete the step's pod %s: %v", name, err)
 	}
 }
@@ -327,13 +348,9 @@ func (s *kubeSandbox) run(ctx context.Context, spec sandboxSpec, stdout, stderr 
 	defer os.RemoveAll(errDir)
 	errFile := filepath.Join(errDir, "stderr")
 	spec.Mounts = append(slices.Clone(spec.Mounts), mount{Path: errDir})
-	pod, err := s.podSpec(spec, errFile)
+	name, err := s.start(ctx, spec, errFile)
 	if err != nil {
 		return err
-	}
-	name := pod["metadata"].(map[string]any)["name"].(string)
-	if err := s.call(ctx, http.MethodPost, s.pods(), pod, nil); err != nil {
-		return fmt.Errorf("make the step's pod: %w", err)
 	}
 	defer s.remove(name, 0)
 	copyStderr := func() {
@@ -356,12 +373,6 @@ func (s *kubeSandbox) run(ctx context.Context, spec sandboxSpec, stdout, stderr 
 		}
 	}()
 	bg := context.WithoutCancel(ctx)
-	if _, err := s.until(ctx, name, false); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return err
-	}
 	logs, err := s.request(bg, http.MethodGet, s.pods()+"/"+name+"/log?follow=true&container=step", nil)
 	if err != nil {
 		return fmt.Errorf("follow the step's pod: %w", err)
@@ -375,7 +386,7 @@ func (s *kubeSandbox) run(ctx context.Context, spec sandboxSpec, stdout, stderr 
 	if err != nil {
 		return fmt.Errorf("read the step's pod: %w", err)
 	}
-	code, err := s.until(ctx, name, true)
+	code, err := s.until(ctx, name, true, nil)
 	copyStderr()
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -389,15 +400,159 @@ func (s *kubeSandbox) run(ctx context.Context, spec sandboxSpec, stdout, stderr 
 	return nil
 }
 
+// Makes the step's pod and waits until its container runs, returning the
+// pod's name. A pod the cluster has no room for waits: the scheduler holds
+// it pending until a node it may run on has room, as other steps end, and
+// one turned away before anything of it ran, by the kubelet (OutOfcpu,
+// OutOfpods) or by a resource quota of the namespace
+// or the API asking for fewer requests, is made again every kubeRetry.
+// Never once its container ran, so a script never runs twice. It waits for
+// room kubeRoomWait at most, and only as long as ctx lets it, the step's
+// time limit, which the tokens a step is given are made to last for; what
+// keeps it waiting goes to the step's log, and a noRoomError says why it
+// gave up, or why it still waited once ctx ended.
+func (s *kubeSandbox) start(ctx context.Context, spec sandboxSpec, errFile string) (string, error) {
+	wait := &roomWait{say: spec.Log}
+	for {
+		pod, err := s.podSpec(spec, errFile)
+		if err != nil {
+			return "", err
+		}
+		name := pod["metadata"].(map[string]any)["name"].(string)
+		if err := s.call(ctx, http.MethodPost, s.pods(), pod, nil); err != nil {
+			why, ok := roomRefusal(err)
+			if !ok || ctx.Err() != nil {
+				return "", wait.over(ctx, fmt.Errorf("make the step's pod: %w", err))
+			}
+			wait.note(why)
+		} else if _, err := s.until(ctx, name, false, wait); err != nil {
+			s.remove(name, 0)
+			var away turnedAway
+			if !errors.As(err, &away) {
+				return "", wait.over(ctx, err)
+			}
+			wait.note(string(away))
+		} else {
+			wait.started()
+			return name, nil
+		}
+		if err := wait.tooLong(); err != nil {
+			return "", err
+		}
+		select {
+		case <-ctx.Done():
+			return "", wait.over(ctx, ctx.Err())
+		case <-time.After(kubeRetry):
+		}
+	}
+}
+
+// What has kept a step's pod from starting, while it waits for room.
+type roomWait struct {
+	// The step's log, if any.
+	say func(format string, args ...any)
+	// When it first had to wait, and last said so; the latest reason.
+	since, said time.Time
+	why         string
+}
+
+// Notes why the pod waits, saying so as it starts to and once a minute after.
+func (w *roomWait) note(why string) {
+	if w == nil {
+		return
+	}
+	now := time.Now()
+	if w.since.IsZero() {
+		w.since = now
+	}
+	w.why = why
+	if w.say == nil || now.Sub(w.said) < time.Minute {
+		return
+	}
+	if w.said.IsZero() {
+		w.say("waiting for room on the cluster for the step's pod: %s", why)
+	} else {
+		w.say("still waiting for room on the cluster for the step's pod, for %s: %s", now.Sub(w.since).Round(time.Second), why)
+	}
+	w.said = now
+}
+
+func (w *roomWait) started() {
+	if w.say != nil && !w.since.IsZero() {
+		w.say("the step's pod started after waiting %s for room", time.Since(w.since).Round(time.Second))
+	}
+}
+
+// A noRoomError once the pod has waited for room as long as it may.
+func (w *roomWait) tooLong() error {
+	if w == nil || w.since.IsZero() || time.Since(w.since) < kubeRoomWait {
+		return nil
+	}
+	return noRoomError{why: w.why, waited: time.Since(w.since)}
+}
+
+// The error a wait ends with: ctx's, saying why, if ctx ended while the pod
+// waited for room; else err.
+func (w *roomWait) over(ctx context.Context, err error) error {
+	switch {
+	case ctx.Err() != nil && !w.since.IsZero():
+		return noRoomError{why: w.why, waited: time.Since(w.since), err: ctx.Err()}
+	case ctx.Err() != nil:
+		return ctx.Err()
+	}
+	return err
+}
+
+// A pod the kubelet turned away before its container ran, for want of room
+// that may come; says why.
+type turnedAway string
+
+func (t turnedAway) Error() string { return "the step's pod was turned away: " + string(t) }
+
+// Whether a pod failing for reason was turned away by its node's kubelet as
+// it came, for want of room that may come: a resource the pods on the node
+// have taken (OutOfcpu, OutOfmemory, OutOfpods, OutOfephemeral-storage), or
+// a device manager not admitting it. Never Evicted, which a pod that ran may
+// be too; the scheduler keeps pods off a node under pressure anyway.
+func kubeletTurnedAway(reason string) bool {
+	return strings.HasPrefix(reason, "OutOf") || reason == "UnexpectedAdmissionError"
+}
+
+// Whether the cluster's API refused to make a pod for want of room that may
+// come, and why: a resource quota of the namespace used up, or too many
+// requests. Any other refusal, such as a role not letting the worker make
+// pods, fails the step at once.
+func roomRefusal(err error) (string, bool) {
+	var refused apiError
+	if !errors.As(err, &refused) {
+		return "", false
+	}
+	switch i := strings.Index(refused.message, "exceeded quota"); {
+	case refused.code == http.StatusForbidden && i >= 0:
+		return refused.message[i:], true
+	case refused.code == http.StatusTooManyRequests:
+		return "the cluster's API asks for fewer requests: " + refused.message, true
+	}
+	return "", false
+}
+
 // Waits until the pod's container runs, or with ended until it is over,
-// and returns its exit status then; fails when the pod can't start.
-func (s *kubeSandbox) until(ctx context.Context, name string, ended bool) (int, error) {
+// and returns its exit status then; fails when the pod can't start. While
+// it waits to run, a pod the scheduler can't place is noted in wait, and one
+// the kubelet turned away is a turnedAway.
+func (s *kubeSandbox) until(ctx context.Context, name string, ended bool, wait *roomWait) (int, error) {
 	for {
 		var pod struct {
 			Status struct {
-				Phase             string `json:"phase"`
-				Reason            string `json:"reason"`
-				Message           string `json:"message"`
+				Phase      string `json:"phase"`
+				Reason     string `json:"reason"`
+				Message    string `json:"message"`
+				Conditions []struct {
+					Type    string `json:"type"`
+					Status  string `json:"status"`
+					Reason  string `json:"reason"`
+					Message string `json:"message"`
+				} `json:"conditions"`
 				ContainerStatuses []struct {
 					State struct {
 						Waiting *struct {
@@ -432,13 +587,28 @@ func (s *kubeSandbox) until(ctx context.Context, name string, ended bool) (int, 
 				}
 			}
 		}
+		// Waiting to run, a container that ran or runs returned above, so
+		// a pod failing now never ran anything.
 		if pod.Status.Phase == "Failed" {
+			if !ended && kubeletTurnedAway(pod.Status.Reason) {
+				return 0, turnedAway(strings.TrimSpace(pod.Status.Reason + ": " + pod.Status.Message))
+			}
 			return 0, fmt.Errorf("the step's pod failed: %s %s", pod.Status.Reason, pod.Status.Message)
+		}
+		poll := kubePoll
+		for _, c := range pod.Status.Conditions {
+			if !ended && c.Type == "PodScheduled" && c.Status == "False" && c.Reason == "Unschedulable" {
+				wait.note(c.Message)
+				if err := wait.tooLong(); err != nil {
+					return 0, err
+				}
+				poll = kubeRoomPoll
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return 0, ctx.Err()
-		case <-time.After(500 * time.Millisecond):
+		case <-time.After(poll):
 		}
 	}
 }
@@ -512,7 +682,21 @@ func (s *kubeSandbox) podSpec(spec sandboxSpec, errFile string) (map[string]any,
 		"volumes": volumes,
 	}
 	if s.node != "" {
-		podSpec["nodeName"] = s.node
+		// On the worker's node through the scheduler, by its name as a
+		// DaemonSet's pods are, never by nodeName, which skips the
+		// scheduler: the kubelet turns away a pod bound to a node without
+		// room for it, where the scheduler holds it pending until the node
+		// has room. It tolerates what the worker's pod does, and the node
+		// being cordoned, as nodeName ignored that and the worker's steps go
+		// on until the worker is drained; not a node under pressure, which it
+		// waits out.
+		podSpec["affinity"] = map[string]any{"nodeAffinity": map[string]any{
+			"requiredDuringSchedulingIgnoredDuringExecution": map[string]any{"nodeSelectorTerms": []any{
+				map[string]any{"matchFields": []any{map[string]any{"key": "metadata.name", "operator": "In", "values": []string{s.node}}}},
+			}},
+		}}
+		podSpec["tolerations"] = append(slices.Clone(s.tolerations),
+			json.RawMessage(`{"key":"node.kubernetes.io/unschedulable","operator":"Exists","effect":"NoSchedule"}`))
 	}
 	if s.runtime != "" {
 		podSpec["runtimeClassName"] = s.runtime
@@ -578,7 +762,15 @@ func (s *kubeSandbox) request(ctx context.Context, method, path string, in any) 
 		if json.Unmarshal(b, &e) != nil || e.Message == "" {
 			e.Message = strings.TrimSpace(string(b))
 		}
-		return nil, fmt.Errorf("%d %s", resp.StatusCode, e.Message)
+		return nil, apiError{resp.StatusCode, e.Message}
 	}
 	return resp, nil
 }
+
+// What the cluster's API answered a request it refused.
+type apiError struct {
+	code    int
+	message string
+}
+
+func (e apiError) Error() string { return fmt.Sprintf("%d %s", e.code, e.message) }

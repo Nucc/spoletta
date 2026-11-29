@@ -757,7 +757,7 @@ func runScript(ctx context.Context, run scriptRequest, timeout time.Duration, l 
 	if run.Since != nil {
 		since = strconv.FormatInt(*run.Since, 10)
 	}
-	spec := sandboxSpec{Cmd: []string{"bash", script}, Dir: cwd, Mounts: []mount{{Path: cwd}, {Path: private, ReadOnly: true}}, Egress: run.Egress.proxy()}
+	spec := sandboxSpec{Cmd: []string{"bash", script}, Dir: cwd, Mounts: []mount{{Path: cwd}, {Path: private, ReadOnly: true}}, Egress: run.Egress.proxy(), Log: l.infof}
 	// What it prints goes to a pipe, which Python would otherwise print to
 	// a few KB at a time, so following it as it runs would show nothing.
 	credVars, err := credentialVars(run.Credentials, run.CredentialsToken)
@@ -806,7 +806,7 @@ func runScript(ctx context.Context, run scriptRequest, timeout time.Duration, l 
 	}
 	switch {
 	case errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:
-		return runResult{Output: output, Error: timedOut(timeout, short, run.Git)}
+		return runResult{Output: output, Error: timedOut(timeout, short, run.Git) + waitedForRoom(err)}
 	case ctx.Err() != nil:
 		return runResult{Output: output, Error: "cancelled"}
 	case stdout.over:

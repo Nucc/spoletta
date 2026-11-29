@@ -207,6 +207,10 @@ func probeSubpaths(s sandbox) error {
 	var out, errOut bytes.Buffer
 	script := fmt.Sprintf(`test -f %q/inside && test ! -e %q/%s && echo part`, dir, dir, filepath.Base(dir))
 	err = s.run(ctx, sandboxSpec{Cmd: []string{"/bin/sh", "-c", script}, Dir: "/tmp", Mounts: []mount{{Path: dir, ReadOnly: true}}, Offline: true}, &out, &errOut)
+	var room noRoomError
+	if errors.As(err, &room) {
+		return fmt.Errorf("the probe of steps' directories found no room on the cluster in 2 minutes: %s", room.why)
+	}
 	if err != nil || strings.TrimSpace(out.String()) != "part" {
 		return fmt.Errorf("a step's container wasn't given just a part of a volume, as its directories must be (%v %s): steps' containers would see other steps' directories", err, strings.TrimSpace(errOut.String()))
 	}

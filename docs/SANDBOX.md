@@ -242,8 +242,11 @@ the runtime's default seccomp profile, memory and CPU limits, a
 memory-backed `/tmp`, no service account token and no service links. Each
 directory is a `subPath` of one of the worker's persistent volume claims.
 Claims that only one node mounts (ReadWriteOnce) keep steps' pods on the
-worker's node; with ReadWriteMany claims, set `SANDBOX_SAME_NODE=false`. Kubernetes
-has no per-pod process limit; set the kubelet's `podPidsLimit`.
+worker's node: by a node affinity naming it, through the scheduler, never by
+`nodeName`, the pod taking the worker's pod's tolerations and tolerating the
+node being cordoned. With ReadWriteMany claims, set `SANDBOX_SAME_NODE=false`,
+and the scheduler picks any node. Kubernetes has no per-pod process limit;
+set the kubelet's `podPidsLimit`.
 
 The worker runs as the steps' user, so what it makes is theirs. It needs:
 
@@ -343,6 +346,40 @@ API some other way and has no internet passes without proving its
 policies. Where the operator knows the policies hold and the probe fails
 for some other reason, `SANDBOX_NETWORK_PROBE=off` skips it, which the
 worker warns of as it starts.
+
+### When the cluster has no room
+
+A step's pod asks for 256 MiB and a tenth of a CPU. While no node it may run
+on has that much left, the scheduler holds it pending, and starts it once
+one has, as other steps end. The step says so in its log, with the
+scheduler's reason, such as `0/3 nodes are available: 3 Insufficient cpu`,
+and again each minute it waits. A pod turned away before it ran is deleted
+and made again 5 seconds later: the kubelet turning it away as it came
+(`OutOfcpu`, `OutOfmemory`, `OutOfpods`), a resource quota of the namespace
+refusing it (`exceeded quota`), the API asking for fewer requests (429). A
+pod is never made again once its container ran, so a script never runs
+twice; one evicted fails its step, as it may have run. Any other refusal
+fails the step at once, such as a role that doesn't let the worker make
+pods.
+
+A step waits for room 2 minutes at most, pending or made again, and then
+fails as one that couldn't start, saying why, such as `no room on the
+cluster after waiting 2m0s: 0/3 nodes are available: 3 Insufficient cpu`;
+its process's retries, if it has any, try it again. The wait counts toward
+the step's time limit (its process's own, else the worker's
+`RUN_TIMEOUT_MS`, 10 minutes unless set), which the tokens a step is given
+are made to last for, so a step with less time gives up sooner, saying it
+waited for room all along. Pinned to the worker's node, a step waits for
+the steps there to end; with `SANDBOX_SAME_NODE=false` the cluster's
+autoscaler, if any, can add a node for it. The worker's role needs nothing
+more for this: it reads why a pod waits from the pod's own status, not from
+events.
+
+Going through the scheduler, a step's pod may preempt pods of a lower
+priority to make room, which a pod bound by `nodeName` never did. Steps'
+pods have the cluster's default priority; where other pods there have a
+lower one and must not give way to steps, give them a `PriorityClass` at
+least as high.
 
 ## Internet access
 

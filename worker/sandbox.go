@@ -67,6 +67,32 @@ type sandboxSpec struct {
 	// the internet through, with the step's credentials; see the webapp's
 	// egress.go. A process reaches it itself.
 	Egress string
+	// Where the sandbox says what keeps the program from starting, such as a
+	// cluster without room for it yet: the step's log, or nowhere if nil.
+	Log func(format string, args ...any)
+}
+
+// A program its sandbox never started, waiting for room for it as long as
+// it may, or until its time ran out or it was stopped, which err is then.
+type noRoomError struct {
+	why    string
+	waited time.Duration
+	err    error
+}
+
+func (e noRoomError) Error() string {
+	return fmt.Sprintf("no room on the cluster after waiting %s: %s", e.waited.Round(time.Second), e.why)
+}
+func (e noRoomError) Unwrap() error { return e.err }
+
+// What a step timing out says besides, when its program never started, its
+// sandbox waiting all along for room for it; nothing for one that started.
+func waitedForRoom(err error) string {
+	var e noRoomError
+	if errors.As(err, &e) {
+		return ", waiting all along for room on the cluster: " + e.why
+	}
+	return ""
 }
 
 // What the webapp says a step reaches the internet through.

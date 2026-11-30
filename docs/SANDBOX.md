@@ -60,8 +60,10 @@ kept from every other project's as much as from other runs':
   `settings.json`), its `AWS_*` variables, those `CHILD_ENV` names or
   `CLAUDE_SMALL_MODEL`, nor its git config, global or system, for the
   step's git or the worker's git for it (`stepEnv`, `workerEnv` in
-  `worker/env.go`). Nor does the webapp hand such a step `GIT_TOKEN` or the
-  GitHub App's tokens, only its project's own git token, if it has one.
+  `worker/env.go`). Nor does the webapp hand such a step the GitHub App's
+  tokens, only its project's own git token, else the instance's
+  `GIT_TOKEN`, which every project falls back on, so anyone who may edit a
+  flow in any project can read it.
 
 What this doesn't cover:
 

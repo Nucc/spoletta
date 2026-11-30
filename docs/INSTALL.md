@@ -97,7 +97,7 @@ never committed. The ones to know:
 | `PUBLIC_URL` | Where people reach the app, for sign-in's redirect and the links in messages. |
 | `PUBLISH_HOST` | `0.0.0.0` to reach the webapp from other machines, once people sign in. |
 | `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` | A GitHub App whose tokens the Legacy project's steps clone and push the flows' repositories with. |
-| `GIT_TOKEN`, `GIT_USERNAME` | Otherwise, one token for every Legacy step's git. |
+| `GIT_TOKEN`, `GIT_USERNAME` | Otherwise, one token for every step's git, in every project without a git token of its own. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD` | Emailing people when a review waits on them, and when their runs fail. |
 | `RESUME_RUNS` | `false` ends the runs of a webapp that stopped, rather than having another carry them on. |
 | `TRASH_KEEP` | How long the trash keeps a deleted flow, such as `30d`, the default. |
@@ -176,9 +176,10 @@ another reaches; [PROJECTS.md](PROJECTS.md) says how.
   Access, to let them in as before.
 - **Legacy alone** gets what the instance is configured with outside the
   app: the worker's pi config and the model keys in the environment,
-  `LLM_UPSTREAMS`, the GitHub App and `GIT_TOKEN`, the worker's `AWS_*` and
-  `CHILD_ENV` variables and its git config. Another project has only what
-  its owners set in its settings, a git token of its own included.
+  `LLM_UPSTREAMS`, the GitHub App, the worker's `AWS_*` and `CHILD_ENV`
+  variables and its git config. Another project has only what its owners
+  set in its settings, a git token of its own included, and `GIT_TOKEN`,
+  which every project falls back on.
 - **Deploy the worker before the webapp, or with it.** A worker from before
   projects ignores which project a step is of: it would keep every
   project's repositories together and hand every step what only Legacy's
@@ -207,12 +208,14 @@ holding the key in `GITHUB_APP_PRIVATE_KEY_FILE`; GitHub Enterprise takes
 step as it is, which isn't short-lived; `GIT_USERNAME` defaults to
 `x-access-token`, which GitHub takes.
 
-Both are the instance's, which only the Legacy project's steps get. Each
-project's owners may set a git token of its own in its settings, under Git
-access, sealed with `SECRET_KEY`: Legacy's steps take it for repositories
-the GitHub App doesn't reach, before `GIT_TOKEN`, and another project's
-steps take it or nothing, so without one they clone only public
-repositories.
+The GitHub App is the instance's, which only the Legacy project's steps
+get; `GIT_TOKEN` every project's steps get. Each project's owners may set a
+git token of its own in its settings, under Git access, sealed with
+`SECRET_KEY`, which its steps take before `GIT_TOKEN` (Legacy's for
+repositories the GitHub App doesn't reach), so a project needing another
+token than the instance's sets its own. Agents and scripts can read the
+token they are given, so `GIT_TOKEN` reaches whoever may edit a flow in
+any project: give it only what every project may push to.
 
 ## Telling people
 

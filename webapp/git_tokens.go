@@ -14,10 +14,12 @@ package main
 // the webapp's GIT_TOKEN as it is, with GIT_USERNAME, which reaches
 // whatever it reaches for as long as it lasts: the settings say so.
 //
-// The GitHub App and GIT_TOKEN are what the instance is configured with
-// outside the database, so only a project inheriting it (Legacy; see
-// projects.go) has them; another project's steps get its own token, or
-// none.
+// GIT_TOKEN is every project's to fall back on: a project's steps get the
+// token its owners set, else GIT_TOKEN, so the instance's deployment can
+// give all of its projects one token while a project needing another sets
+// its own. The GitHub App is what the instance is configured with outside
+// the database, so only a project inheriting it (Legacy; see projects.go)
+// has it, ahead of the project's own for repositories on its GitHub.
 //
 // A token is made as the step starts; a step outliving it fails, saying so
 // (see the worker's workspace.go), rather than having its pushes refused
@@ -57,8 +59,8 @@ type gitCredentials struct {
 
 // Where a step's git token comes from.
 type gitTokenSource struct {
-	// The webapp's own, handed to every step of a project inheriting it as
-	// it is.
+	// The webapp's own, handed as it is to every step whose project has no
+	// token of its own.
 	static, username string
 	// A GitHub App's.
 	app *githubApp
@@ -189,7 +191,7 @@ const (
 // A token for the repositories of a step of a project: the GitHub App's if
 // the project inherits the instance's configuration and they are all on
 // its GitHub, else the project's own, if it has one, else the static one,
-// if it inherits that; and where it came from.
+// whatever the project; and where it came from.
 func (s gitTokenSource) token(ctx context.Context, repos []string, inherits bool, own *gitCredentials) (*gitCredentials, string, error) {
 	if s.app != nil && inherits {
 		if names, ok := s.app.repositories(repos); ok {
@@ -200,7 +202,7 @@ func (s gitTokenSource) token(ctx context.Context, repos []string, inherits bool
 	if own != nil {
 		return own, gitFromProject, nil
 	}
-	if s.static == "" || !inherits {
+	if s.static == "" {
 		return nil, gitFromNone, nil
 	}
 	return &gitCredentials{Username: s.username, Token: s.static}, gitFromInstance, nil
@@ -345,7 +347,7 @@ func registerGitTokenRoutes(mux *http.ServeMux, db *sql.DB) {
 			serverError(w, err)
 			return
 		}
-		app, static := gitTokens.app != nil && inherits, gitTokens.static != "" && inherits
+		app, static := gitTokens.app != nil && inherits, gitTokens.static != ""
 		source := gitFromNone
 		switch {
 		case app:

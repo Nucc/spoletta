@@ -30,8 +30,8 @@ func testAppKey(t *testing.T) (*rsa.PrivateKey, string) {
 // The app's token is asked for with a JWT signed with its key, for the
 // run's repositories by name, which must all be on its GitHub; otherwise
 // the project's own token, or the static one, is handed out as it is. A
-// project not inheriting the instance's configuration gets neither the
-// app's nor the static one.
+// project not inheriting the instance's configuration never gets the app's,
+// but falls back on the static one without a token of its own.
 func TestGitHubAppTokens(t *testing.T) {
 	key, pemKey := testAppKey(t)
 	var asked struct {
@@ -93,7 +93,7 @@ func TestGitHubAppTokens(t *testing.T) {
 	if c, from, err = s.token(context.Background(), onApp, false, own); err != nil || from != gitFromProject || c != own {
 		t.Errorf("for a project not inheriting, with its own = %+v from %s, %v", c, from, err)
 	}
-	if c, from, err = s.token(context.Background(), onApp, false, nil); err != nil || from != gitFromNone || c != nil {
+	if c, from, err = s.token(context.Background(), onApp, false, nil); err != nil || from != gitFromInstance || c.Token != "static" || c.Expires != nil {
 		t.Errorf("for a project not inheriting, without its own = %+v from %s, %v", c, from, err)
 	}
 
@@ -108,5 +108,7 @@ func TestGitHubAppTokens(t *testing.T) {
 		t.Errorf("without anything = %+v, %v", s, err)
 	} else if c, _, err := s.token(context.Background(), []string{"https://github.com/acme/api"}, true, nil); c != nil || err != nil {
 		t.Errorf("without a token = %+v, %v", c, err)
+	} else if c, from, err := s.token(context.Background(), []string{"https://github.com/acme/api"}, false, nil); c != nil || from != gitFromNone || err != nil {
+		t.Errorf("without a token, for a project not inheriting = %+v from %s, %v", c, from, err)
 	}
 }

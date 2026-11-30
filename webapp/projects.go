@@ -924,8 +924,9 @@ func runProject(ctx context.Context, db querier, run int64) (int64, error) {
 }
 
 // Whether the project gets what the instance is configured with outside the
-// database: the worker's own models and keys, LLM_UPSTREAMS, GIT_TOKEN and
-// GITHUB_APP_*. Only Legacy does.
+// database: the worker's own models and keys, LLM_UPSTREAMS and
+// GITHUB_APP_* (GIT_TOKEN is every project's, git_tokens.go). Only Legacy
+// does.
 func inheritsInstance(ctx context.Context, db querier, project int64) (bool, error) {
 	var inherits bool
 	err := db.QueryRowContext(ctx, "SELECT inherits_instance FROM projects WHERE id = ?", project).Scan(&inherits)

@@ -7,7 +7,7 @@ import {
   type GitAccess,
   type ProjectGitToken,
 } from './api'
-import { configures, inheritsInstance, useMe } from './Account'
+import { configures, useMe } from './Account'
 import { useConfirm } from './Confirm'
 import { SettingsHead } from './SettingsHead'
 import { formatTime } from './Runs'
@@ -20,8 +20,9 @@ import { pageHash } from './address'
 // the app, as Legacy does, that is the instance's GitHub App's token for
 // repositories on its GitHub, made for the run's repositories and ending
 // within the hour, else the token the project's owners set, else the
-// instance's GIT_TOKEN. Another project has only the token its owners set
-// here, and without one clones public repositories alone. A flow's settings
+// instance's GIT_TOKEN. Another project gets the token its owners set here,
+// else the instance's GIT_TOKEN too, but never its GitHub App's; without
+// either it clones public repositories alone. A flow's settings
 // say where its steps' tokens come from (GitAccessNote); the settings' Git
 // access tab is where owners set, replace and remove the project's own.
 
@@ -71,9 +72,7 @@ export function GitAccessNote({ access, inSettings = false }: { access: GitAcces
     default:
       return (
         <p className="panel-note">
-          {inheritsInstance(me)
-            ? 'Neither the instance nor this project has a git token, so only public repositories clone.'
-            : 'This project has no git token of its own, and doesn’t get the instance’s, so only public repositories clone.'}
+          Neither the instance nor this project has a git token, so only public repositories clone.
           {owner ? setIt : ' Its owners set one in its settings.'}
         </p>
       )
@@ -127,7 +126,7 @@ export function GitAccessSection({ inherits, onError }: { inherits: boolean; onE
         <p>
           {inherits
             ? 'Its steps get the instance’s GitHub App’s token or GIT_TOKEN then, if it has one, else clone only public repositories.'
-            : 'Its steps clone only public repositories then, and pushes to private ones fail.'}{' '}
+            : 'Its steps get the instance’s GIT_TOKEN then, if it has one, else clone only public repositories.'}{' '}
           The token can't be shown again, so setting it back means pasting it again.
         </p>
       ),
@@ -153,7 +152,8 @@ export function GitAccessSection({ inherits, onError }: { inherits: boolean; onE
             A step working on repositories is handed a token for them, and nothing else is. Where the project gets what
             the instance is configured with and the instance has a GitHub App, a step working only on repositories on its
             GitHub gets the app’s token, made for them and ending within the hour; otherwise it gets the token set here,
-            else the instance’s GIT_TOKEN. The token is kept sealed and never shown again, and agents and scripts can read
+            else the instance’s GIT_TOKEN, which every project falls back on. The token is kept sealed and never shown
+            again, and agents and scripts can read
             it while they work, so give it only what the flows need, such as a fine-grained token for their repositories.
           </>
         }
@@ -161,7 +161,7 @@ export function GitAccessSection({ inherits, onError }: { inherits: boolean; onE
       <p className="flows-note">
         {inherits
           ? 'This project gets what the instance is configured with too, so the instance’s GitHub App and GIT_TOKEN, if it has them, serve where this token doesn’t.'
-          : 'This project doesn’t get what the instance is configured with, so it clones private repositories only with the token set here.'}
+          : 'Without a token set here, this project’s steps get the instance’s GIT_TOKEN, if it has one; it doesn’t get the instance’s GitHub App.'}
       </p>
       {access && <GitAccessNote access={access} inSettings />}
       {token !== null && (

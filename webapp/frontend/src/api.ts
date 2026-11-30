@@ -647,10 +647,11 @@ export type FlowSettings = {
 // Where the git tokens the steps of the page's project reach repositories
 // with come from: a GitHub App's, for the run's repositories and lasting an
 // hour; the token the project's owners set in its settings; the instance's
-// GIT_TOKEN, which isn't short-lived; or none. The GitHub App and GIT_TOKEN
-// are what the instance is configured with outside the app, so only a
-// project inheriting that has them. otherHosts says repositories off the
-// app's GitHub get the project's own token, or else GIT_TOKEN.
+// GIT_TOKEN, which isn't short-lived and every project falls back on; or
+// none. The GitHub App is what the instance is configured with outside the
+// app, so only a project inheriting that has it. otherHosts says
+// repositories off the app's GitHub get the project's own token, or else
+// GIT_TOKEN.
 export type GitAccess = { source: 'app' | 'project' | 'token' | 'none'; otherHosts: boolean }
 
 export function getGitAccess(): Promise<GitAccess> {

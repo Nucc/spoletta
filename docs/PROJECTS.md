@@ -230,14 +230,16 @@ project inheriting it (`inheritsInstance` in the webapp, the worker's
   the proxy would send the webapp's environment wherever their provider's
   URL says;
 - `LLM_UPSTREAMS`;
-- the GitHub App's tokens (`GITHUB_APP_*`) and `GIT_TOKEN`;
+- the GitHub App's tokens (`GITHUB_APP_*`);
 - the worker's `AWS_*` variables, the variables `CHILD_ENV` names,
   `CLAUDE_SMALL_MODEL`, its own providers' say in Claude Code's choice of
   Bedrock, and its git config, global and system;
 - dialling a host its owners allowed by name at a private address.
 
 Another project has only what its owners set in its settings, a git token
-of its own included.
+of its own included, but for `GIT_TOKEN`: every project's steps fall back
+on it without a git token of their own, so a deployment can give all its
+projects one token, and a project needing another sets its own.
 
 ## Requests
 
@@ -429,8 +431,8 @@ refusing anything else, and what it does goes in that project's
   (`project_git_tokens`, sealed with `SECRET_KEY`, never sent back; `GET`,
   `PUT`, `DELETE /api/git-token`). A step gets, in order, the GitHub App's
   token for repositories on its GitHub, the project's own, else `GIT_TOKEN`,
-  the first and last only in a project inheriting the instance's
-  configuration (`gitTokens.forWorkspace`); `GET /api/git-access` says which
+  the first only in a project inheriting the instance's configuration, the
+  last in every project (`gitTokens.forWorkspace`); `GET /api/git-access` says which
   for the settings and a flow's repositories.
 - **The internet.** A project's owners allow its hosts (`egress_hosts`),
   dialled only at public addresses but in a project inheriting the

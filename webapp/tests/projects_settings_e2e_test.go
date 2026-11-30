@@ -764,7 +764,8 @@ func TestProjectGrantsReachOnlyTheirProjects(t *testing.T) {
 // Steps of the second project reach its providers, MCP servers,
 // credentials, hosts and git token, and none of Legacy's, nor what the
 // instance is configured with outside the database, which the worker is
-// told to withhold; what they spend and do is in its records. Needs runs in
+// told to withhold, but GIT_TOKEN, which they fall back on without a git
+// token of their own; what they spend and do is in its records. Needs runs in
 // a second project, which the engine's part of phase 2 makes: until then
 // it skips.
 func TestProjectStepsOfASecondProjectReachTheirOwn(t *testing.T) {
@@ -856,10 +857,16 @@ func TestProjectStepsOfASecondProjectReachTheirOwn(t *testing.T) {
 		t.Errorf("the run's audit events are in the projects %v", got)
 	}
 
-	// Without a git token of its own, Legacy's GIT_TOKEN doesn't reach it.
+	// Without a git token of its own, its steps fall back on the instance's
+	// GIT_TOKEN, as its settings say.
 	a.call("DELETE", "/api/git-token", nil, http.StatusNoContent, nil)
+	var access map[string]any
+	a.call("GET", "/api/git-access", nil, http.StatusOK, &access)
+	if access["source"] != "token" {
+		t.Errorf("the project's git access without its own token: %v", access)
+	}
 	a.finish(a.startRun(f.ID).ID)
-	if runs := a.worker.runsOf("Own"); len(runs) != 2 || runs[1].Git != nil {
+	if runs := a.worker.runsOf("Own"); len(runs) != 2 || runs[1].Git == nil || runs[1].Git.Token != "instance-git-e2e" {
 		t.Errorf("without its own git token, the project's step's git got %+v", runs[len(runs)-1].Git)
 	}
 }

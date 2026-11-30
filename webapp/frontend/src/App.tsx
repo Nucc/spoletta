@@ -17,6 +17,7 @@ import TaskBoard from './TaskBoard'
 import Trash from './Trash'
 import { TabContext, useTabs } from './tabs'
 import ErrorBanner from './ErrorBanner'
+import ErrorBoundary, { PageFailed } from './ErrorBoundary'
 import { reloadMe, useMe } from './Account'
 import { NoProject, ProjectsPage } from './Projects'
 import {
@@ -204,9 +205,18 @@ export default function App() {
       />
       <div className="tab-page">
         {/* A new page for each tab, and for each project a tab goes to, so
-            nothing of one shows on another. */}
+            nothing of one shows on another. One that fails as it shows says
+            so in its place, and shows again at another address. */}
         <TabContext.Provider value={active}>
-          {shown === 'page' && <Page key={`${active}:${project ?? ''}`} />}
+          {shown === 'page' && (
+            <ErrorBoundary
+              key={`${active}:${project ?? ''}`}
+              resetKey={window.location.hash}
+              fallback={(error, retry) => <PageFailed error={error} onRetry={retry} />}
+            >
+              <Page />
+            </ErrorBoundary>
+          )}
           {shown === 'none' && me && <NoProject me={me} project={project} />}
         </TabContext.Provider>
       </div>

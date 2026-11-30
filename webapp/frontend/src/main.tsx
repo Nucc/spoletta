@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import '@xyflow/react/dist/style.css'
 import './index.css'
 import App from './App'
+import ErrorBoundary, { AppFailed } from './ErrorBoundary'
 import { nameProjectsBy } from './api'
 import { currentProject } from './address'
 
@@ -10,8 +11,11 @@ import { currentProject } from './address'
 // says.
 nameProjectsBy(currentProject)
 
+// Each page catches what fails in it (App.tsx); this, what fails outside.
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary fallback={(error) => <AppFailed error={error} />}>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 )

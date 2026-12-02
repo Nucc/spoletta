@@ -450,6 +450,10 @@ type sharedRecords struct {
 	// The fields referring to another struct's records, each with that
 	// struct's id, whose records it links to; see references.go.
 	Refs map[string]int64 `json:"refs"`
+	// What refers to the records listed: a column per struct and attribute
+	// referring to them, such as a ticket's pull requests; see
+	// references.go.
+	Referring []referringColumn `json:"referring"`
 	// The fields typed Markdown, at any depth, which the page renders as
 	// such; see attribute_types.go.
 	Markdown []string `json:"markdown"`
@@ -662,6 +666,10 @@ func registerSharedRoutes(mux *http.ServeMux, db *sql.DB) {
 		}
 		out.More = len(matched) > maxListedRecords
 		if out.Refs, err = refStructs(ctx, db, root); err != nil {
+			serverError(w, err)
+			return
+		}
+		if out.Referring, err = referringColumns(ctx, db, requestUser(r), root, out.Records); err != nil {
 			serverError(w, err)
 			return
 		}

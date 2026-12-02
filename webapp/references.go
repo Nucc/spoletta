@@ -35,9 +35,10 @@ import (
 // doesn't count the run as going on it.
 //
 // The other way round, a record's dialog lists the records referring to it
-// (GET /api/structs/{id}/records/{record}/references), read from their
-// content, so a reference written before its record was there counts once
-// it is.
+// (GET /api/structs/{id}/records/{record}/references), and its struct's
+// Records page the latest of them in a column for each struct and
+// attribute referring to it (referringColumns), read from their content,
+// so a reference written before its record was there counts once it is.
 
 // The reference an object follows: Attribute of Object's record, Object an
 // object picking a record on the same board.
@@ -554,6 +555,29 @@ type referringGroup struct {
 // How many referring records of each kind a dialog lists at most.
 const referringShown = 200
 
+// An attribute of another shared struct referring to a store's records,
+// such as a pull request's ticket: the struct, its object keeping its
+// records, and the attribute's name.
+type referringField struct {
+	flow, object int64
+	name, attr   string
+}
+
+// The attributes referring to the records of store, of the structs of
+// project the person sees, nobody signing in too, by the struct's name.
+func referringFields(ctx context.Context, db *sql.DB, u *user, store, project int64) ([]referringField, error) {
+	see, args := visibleFlows(u)
+	var fields []referringField
+	err := scanAll(ctx, db, `SELECT f.id, o.id, f.name, a.name FROM object_attributes a JOIN objects o ON o.id = a.object_id AND o.store_id = o.id
+		JOIN flows f ON f.id = o.flow_id AND f.is_struct WHERE a.ref_id = ? AND f.project_id = ? AND `+see+` ORDER BY f.name, a.id`, func(rows *sql.Rows) error {
+		var x referringField
+		err := rows.Scan(&x.flow, &x.object, &x.name, &x.attr)
+		fields = append(fields, x)
+		return err
+	}, append([]any{store, project}, args...)...)
+	return fields, err
+}
+
 // The records referring to the record of store, by struct and attribute,
 // of the structs of its project the person sees, nobody signing in too.
 func referringRecords(ctx context.Context, db *sql.DB, u *user, store, record int64) ([]referringGroup, error) {
@@ -579,19 +603,7 @@ func referringRecords(ctx context.Context, db *sql.DB, u *user, store, record in
 	if len(keys) == 0 {
 		return groups, nil
 	}
-	see, args := visibleFlows(u)
-	type field struct {
-		flow, object int64
-		name, attr   string
-	}
-	var fields []field
-	err = scanAll(ctx, db, `SELECT f.id, o.id, f.name, a.name FROM object_attributes a JOIN objects o ON o.id = a.object_id AND o.store_id = o.id
-		JOIN flows f ON f.id = o.flow_id AND f.is_struct WHERE a.ref_id = ? AND f.project_id = ? AND `+see+` ORDER BY f.name, a.id`, func(rows *sql.Rows) error {
-		var x field
-		err := rows.Scan(&x.flow, &x.object, &x.name, &x.attr)
-		fields = append(fields, x)
-		return err
-	}, append([]any{store, project}, args...)...)
+	fields, err := referringFields(ctx, db, u, store, project)
 	if err != nil {
 		return nil, err
 	}
@@ -821,19 +833,7 @@ func countReferring(ctx context.Context, db *sql.DB, u *user, store int64) (*ref
 	for _, a := range attrs {
 		rc.keys = append(rc.keys, a.Name)
 	}
-	see, args := visibleFlows(u)
-	type field struct {
-		object     int64
-		name, attr string
-	}
-	var fields []field
-	err = scanAll(ctx, db, `SELECT o.id, f.name, a.name FROM object_attributes a JOIN objects o ON o.id = a.object_id AND o.store_id = o.id
-		JOIN flows f ON f.id = o.flow_id AND f.is_struct WHERE a.ref_id = ? AND f.project_id = ? AND `+see+` ORDER BY f.name, a.id`, func(rows *sql.Rows) error {
-		var x field
-		err := rows.Scan(&x.object, &x.name, &x.attr)
-		fields = append(fields, x)
-		return err
-	}, append([]any{store, project}, args...)...)
+	fields, err := referringFields(ctx, db, u, store, project)
 	if err != nil {
 		return nil, err
 	}
@@ -889,4 +889,120 @@ func (rc *referringCounts) of(content json.RawMessage) []referringCount {
 		}
 	}
 	return out
+}
+
+// What refers to the records a struct's Records page lists, in a column per
+// struct and attribute referring to them beside the record's own fields,
+// as its own references show in theirs: a ticket's pull requests.
+type referringColumn struct {
+	Struct    int64  `json:"struct"`
+	Name      string `json:"name"`
+	Attribute string `json:"attribute"`
+	// The struct's first unique attribute, by whose value each record is
+	// called and found on its Records page; "" for none.
+	KeyField string `json:"keyField"`
+	// The records referring to each record listed that any refers to, by
+	// its id.
+	Records map[string]*referringCell `json:"records"`
+}
+
+// The records referring to one record by one attribute: the latest
+// written first, at most referringInCell of them, and how many there are.
+type referringCell struct {
+	Records []referringRef `json:"records"`
+	Total   int            `json:"total"`
+}
+
+// A record referring to another, as its column names it: by its struct's
+// first unique value, "" when it has none, and its state.
+type referringRef struct {
+	ID    int64  `json:"id"`
+	Key   string `json:"key"`
+	State string `json:"state"`
+}
+
+// How many records referring to a record its cell on the Records page
+// lists at most; its dialog lists the rest.
+const referringInCell = 10
+
+// The columns of what refers to the records of store, filled in for those
+// listed: one for each attribute of a struct of its project the person sees
+// referring to them, even if nothing names a record listed, so the page
+// keeps its columns as it is searched. Each attribute's latest searchedRows
+// records naming any are read once, a list naming each record it holds.
+func referringColumns(ctx context.Context, db *sql.DB, u *user, store int64, listed []sharedRecord) ([]referringColumn, error) {
+	cols := []referringColumn{}
+	project, err := objectProject(ctx, db, store)
+	if err != nil {
+		return nil, err
+	}
+	fields, err := referringFields(ctx, db, u, store, project)
+	if err != nil || len(fields) == 0 {
+		return cols, err
+	}
+	attrs, err := uniqueAttributes(ctx, db, store)
+	if err != nil {
+		return nil, err
+	}
+	// The value a JSON value read on its own holds, as refValue reads a field.
+	valueOf := func(raw string) []string {
+		one, _ := json.Marshal(map[string]json.RawMessage{"v": json.RawMessage(raw)})
+		return refValues(string(one), "v")
+	}
+	for _, x := range fields {
+		col := referringColumn{Struct: x.flow, Name: x.name, Attribute: x.attr, Records: map[string]*referringCell{}}
+		// Each referring record is called by its struct's first unique
+		// value; with none, a null path reads none.
+		var keyPath any
+		if keys, err := uniqueAttributes(ctx, db, x.object); err != nil {
+			return nil, err
+		} else if len(keys) > 0 {
+			col.KeyField = keys[0].Name
+			keyPath = "$." + strconv.Quote(keys[0].Name)
+		}
+		path := "$." + strconv.Quote(x.attr)
+		byValue := map[string]*referringCell{}
+		err := scanAll(ctx, db, `SELECT id, state, JSON_EXTRACT(content, ?), JSON_EXTRACT(content, ?) FROM shared_records
+			WHERE object_id = ? AND deleted_at IS NULL AND JSON_VALID(content) AND JSON_EXTRACT(content, ?) IS NOT NULL
+			ORDER BY updated_at DESC, id DESC LIMIT ?`, func(rows *sql.Rows) error {
+			var ref referringRef
+			var refs string
+			var key sql.NullString
+			if err := rows.Scan(&ref.ID, &ref.State, &refs, &key); err != nil {
+				return err
+			}
+			if key.Valid {
+				if k := valueOf(key.String); len(k) == 1 {
+					ref.Key = k[0]
+				}
+			}
+			for _, v := range valueOf(refs) {
+				c := byValue[v]
+				if c == nil {
+					c = &referringCell{Records: []referringRef{}}
+					byValue[v] = c
+				}
+				c.Total++
+				if len(c.Records) < referringInCell {
+					c.Records = append(c.Records, ref)
+				}
+			}
+			return nil
+		}, path, keyPath, x.object, path, searchedRows)
+		if err != nil {
+			return nil, err
+		}
+		// A record listed is named by any of its unique values, the first
+		// that something names, as referringCounts.of reads them.
+		for _, rec := range listed {
+			for _, a := range attrs {
+				if c, ok := byValue[refValue(string(rec.Content), a.Name)]; ok {
+					col.Records[strconv.FormatInt(rec.ID, 10)] = c
+					break
+				}
+			}
+		}
+		cols = append(cols, col)
+	}
+	return cols, nil
 }

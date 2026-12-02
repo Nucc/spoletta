@@ -6535,6 +6535,23 @@ kbd {
   gap: 4px;
 }
 
+/* The records referring to one in its Records page's row, each with its
+   state, those past the first few in its dialog. */
+.data-table td.data-cell.referring-cell {
+  padding: 6px 10px;
+}
+
+.record-ref-state {
+  margin-left: 6px;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: #656d76;
+}
+
+.record-refs-more {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 /* The records referring to one, in its dialog. */
 .record-references {
   display: flex;

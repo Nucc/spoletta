@@ -892,7 +892,29 @@ export function getInstanceEvents(search?: Search): Promise<AuditLog> {
 // struct's id; see references.go.
 // markdown names the fields typed Markdown, at any depth, rendered as such;
 // see attribute_types.go.
-export type SharedRecords = { fields: string[]; states: string[]; records: SharedRecord[]; more: boolean; refs?: Record<string, number>; markdown?: string[] } & SearchResult
+// referring holds what refers to the records listed, a column per struct
+// and attribute referring to them; see references.go.
+export type SharedRecords = {
+  fields: string[]
+  states: string[]
+  records: SharedRecord[]
+  more: boolean
+  refs?: Record<string, number>
+  referring?: ReferringColumn[]
+  markdown?: string[]
+} & SearchResult
+
+// The records of one struct referring to those listed by one attribute,
+// such as a ticket's pull requests: for each record listed that any refers
+// to, by its id, the latest written of them, each called by its struct's
+// first unique value ("" for none), keyField, and how many there are in all.
+export type ReferringColumn = {
+  struct: number
+  name: string
+  attribute: string
+  keyField: string
+  records: Record<string, { records: { id: number; key: string; state: string }[]; total: number } | undefined>
+}
 
 // What a person writes of a record: all its fields, replacing what it held,
 // and its state, one of the object's or none.

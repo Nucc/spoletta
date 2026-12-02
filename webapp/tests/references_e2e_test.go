@@ -38,6 +38,42 @@ func refMerge(a *app, s, record int64, id, ticket string) {
 		map[string]any{"content": map[string]string{"id": id, "ticket": ticket}, "state": "merged"}, http.StatusOK, nil)
 }
 
+// What refers to the records a struct's Records page lists, a column per
+// struct and attribute referring to them.
+type refColumn struct {
+	Name      string `json:"name"`
+	Attribute string `json:"attribute"`
+	KeyField  string `json:"keyField"`
+	Records   map[string]struct {
+		Records []struct {
+			ID    int64  `json:"id"`
+			Key   string `json:"key"`
+			State string `json:"state"`
+		} `json:"records"`
+		Total int `json:"total"`
+	} `json:"records"`
+}
+
+func refColumns(a *app, s int64, q string) []refColumn {
+	a.t.Helper()
+	var page struct {
+		Referring []refColumn `json:"referring"`
+	}
+	a.call("GET", fmt.Sprintf("/api/structs/%d/records?q=%s", s, url.QueryEscape(q)), nil, http.StatusOK, &page)
+	return page.Referring
+}
+
+// The keys of the records referring to record in the column, and how many
+// there are in all.
+func (c refColumn) of(record int64) ([]string, int) {
+	cell := c.Records[fmt.Sprint(record)]
+	var keys []string
+	for _, r := range cell.Records {
+		keys = append(keys, r.Key+" "+r.State)
+	}
+	return keys, cell.Total
+}
+
 func refAddPR(a *app, s int64, id, ticket string) int64 {
 	a.t.Helper()
 	var r sharedRecord
@@ -52,8 +88,9 @@ func refAddPR(a *app, s int64, id, ticket string) int64 {
 // unheld, so two pull requests of one ticket run at once, and the process
 // changing it moves that ticket, failing if someone else moved it
 // meanwhile. A pull request naming no ticket starts no run. The ticket's
-// dialog lists the pull requests referring to it, and the setup file and
-// OPL keep the reference and the follow.
+// dialog lists the pull requests referring to it, as does a column of the
+// Tickets' Records page, and the setup file and OPL keep the reference and
+// the follow.
 func TestRecordReferences(t *testing.T) {
 	parallel(t)
 	a := newApp(t)
@@ -196,8 +233,9 @@ func TestRecordReferences(t *testing.T) {
 	// records it names each list it, and a search reaches through each.
 	a.refused("POST", fmt.Sprintf("/api/structs/%d/records", prs.ID),
 		map[string]any{"content": map[string]any{"id": "PR-4", "ticket": []string{"T-1", "T-9"}}, "state": "merged"}, http.StatusBadRequest, `ticket names "T-9"`)
+	var pr4 sharedRecord
 	a.call("POST", fmt.Sprintf("/api/structs/%d/records", prs.ID),
-		map[string]any{"content": map[string]any{"id": "PR-4", "ticket": []string{"T-1", "T-2"}}, "state": "merged"}, http.StatusCreated, nil)
+		map[string]any{"content": map[string]any{"id": "PR-4", "ticket": []string{"T-1", "T-2"}}, "state": "merged"}, http.StatusCreated, &pr4)
 	t2 := sharedRecords(a, tickets.ID)["T-2"].ID
 	a.call("GET", fmt.Sprintf("/api/structs/%d/records/%d/references", tickets.ID, t2), nil, http.StatusOK, &groups)
 	if len(groups) != 1 || len(groups[0].Records) != 1 || !strings.Contains(string(groups[0].Records[0].Content), "PR-4") {
@@ -213,6 +251,33 @@ func TestRecordReferences(t *testing.T) {
 	a.call("GET", fmt.Sprintf("/api/taskboards/%d", board.ID), nil, http.StatusOK, &board)
 	if counts := board.Columns[0].Cards.Referring[fmt.Sprint(t1)]; len(counts) != 1 || counts[0].Total != 3 {
 		t.Errorf("T-1's card counts %+v, want 3 pull requests with PR-4", counts)
+	}
+
+	// The Tickets' Records page has a column of the pull requests naming
+	// each, the latest written first, each by its id and with its state; a
+	// list names each ticket it holds.
+	cols := refColumns(a, tickets.ID, "")
+	if len(cols) != 1 || cols[0].Name != "Pull Request" || cols[0].Attribute != "ticket" || cols[0].KeyField != "id" {
+		t.Fatalf("the Tickets' Records page's columns of what refers to them: %+v, want the Pull Requests' ticket", cols)
+	}
+	if keys, total := cols[0].of(t1); !slices.Equal(keys, []string{"PR-4 merged", "PR-2 merged", "PR-1 open"}) || total != 3 {
+		t.Errorf("T-1's pull requests: %v of %d, want PR-4, PR-2 and PR-1", keys, total)
+	}
+	if keys, total := cols[0].of(t2); !slices.Equal(keys, []string{"PR-4 merged"}) || total != 1 {
+		t.Errorf("T-2's pull requests: %v of %d, want PR-4", keys, total)
+	}
+	// The column stays as the search lists no record.
+	if cols := refColumns(a, tickets.ID, "id:0"); len(cols) != 1 || len(cols[0].Records) != 0 {
+		t.Errorf("columns of what refers to no ticket listed: %+v, want the Pull Requests' empty", cols)
+	}
+	// A pull request deleted names none.
+	a.call("POST", fmt.Sprintf("/api/structs/%d/records/delete", prs.ID), map[string]any{"ids": []int64{pr4.ID}}, http.StatusOK, nil)
+	cols = refColumns(a, tickets.ID, "")
+	if keys, total := cols[0].of(t1); !slices.Equal(keys, []string{"PR-2 merged", "PR-1 open"}) || total != 2 {
+		t.Errorf("T-1's pull requests once PR-4 is deleted: %v of %d, want PR-2 and PR-1", keys, total)
+	}
+	if _, ok := cols[0].Records[fmt.Sprint(t2)]; ok {
+		t.Errorf("T-2 is still named once PR-4 is deleted: %+v", cols[0].Records)
 	}
 
 	// A pull request naming no ticket starts no run.
@@ -377,5 +442,51 @@ func TestFollowGivenReference(t *testing.T) {
 	d := a.finish(a.startRun(g.ID).ID)
 	if failed := onlyStep(t, d, "Name"); d.Status != runFailed || !strings.Contains(failed.Error, `no "Ticket" record holds it`) {
 		t.Errorf("a step naming no ticket ended the run %s, Name %q; want it failed", d.Status, failed.Error)
+	}
+}
+
+// The Records page shows what refers to its records only from the structs
+// whoever looks sees: Bob's Pull Requests, naming a ticket everyone sees,
+// show on the Tickets' page to Bob alone, each pull request called by its
+// first unique value, even a number.
+func TestReferringColumnsSeen(t *testing.T) {
+	parallel(t)
+	a, p := usersApp(t)
+	usersSignIn(a, p, usersAda)
+	bob, carl := usersNewPerson("Bob"), usersNewPerson("Carl")
+	bobRow := usersAdd(a, bob.email)
+	usersAdd(a, carl.email)
+
+	var tickets structFlow
+	a.call("POST", "/api/flows", map[string]any{"name": fmt.Sprint("Ticket", bobRow.ID), "struct": true}, http.StatusCreated, &tickets)
+	a.call("PUT", fmt.Sprintf("/api/flows/%d/owner", tickets.ID), map[string]any{"kind": "global"}, http.StatusOK, nil)
+	ticketRoot := modObjects(a, tickets.ID)[0]
+	a.call("POST", fmt.Sprintf("/api/objects/%d/attributes", ticketRoot.ID), map[string]any{"name": "id", "unique": true}, http.StatusCreated, nil)
+	a.call("PATCH", fmt.Sprintf("/api/objects/%d", ticketRoot.ID), map[string]any{"shared": true}, http.StatusOK, nil)
+	var t1 sharedRecord
+	a.call("POST", fmt.Sprintf("/api/structs/%d/records", tickets.ID), map[string]any{"content": map[string]string{"id": "T-1"}}, http.StatusCreated, &t1)
+
+	usersSignIn(a, p, bob)
+	var prs structFlow
+	a.call("POST", "/api/flows", map[string]any{"name": fmt.Sprint("Pull Request", bobRow.ID), "struct": true,
+		"owner": map[string]any{"kind": "user", "id": bobRow.ID}}, http.StatusCreated, &prs)
+	prRoot := modObjects(a, prs.ID)[0]
+	a.call("POST", fmt.Sprintf("/api/objects/%d/attributes", prRoot.ID), map[string]any{"name": "number", "unique": true}, http.StatusCreated, nil)
+	a.call("POST", fmt.Sprintf("/api/objects/%d/attributes", prRoot.ID), map[string]any{"name": "ticket", "ref": ticketRoot.ID}, http.StatusCreated, nil)
+	a.call("PATCH", fmt.Sprintf("/api/objects/%d", prRoot.ID), map[string]any{"shared": true}, http.StatusOK, nil)
+	var pr sharedRecord
+	a.call("POST", fmt.Sprintf("/api/structs/%d/records", prs.ID), map[string]any{"content": map[string]any{"number": 42, "ticket": "T-1"}}, http.StatusCreated, &pr)
+
+	cols := refColumns(a, tickets.ID, "")
+	if len(cols) != 1 || cols[0].Name != fmt.Sprint("Pull Request", bobRow.ID) {
+		t.Fatalf("Bob's columns of what refers to the tickets: %+v, want his Pull Requests'", cols)
+	}
+	if cell := cols[0].Records[fmt.Sprint(t1.ID)]; cell.Total != 1 || cell.Records[0].ID != pr.ID || cell.Records[0].Key != "42" {
+		t.Errorf("T-1's pull requests: %+v, want record %d, called 42", cell, pr.ID)
+	}
+
+	usersSignIn(a, p, carl)
+	if cols := refColumns(a, tickets.ID, ""); len(cols) != 0 {
+		t.Errorf("Carl's columns of what refers to the tickets: %+v, want none, as he doesn't see Bob's Pull Requests", cols)
 	}
 }

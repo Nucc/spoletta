@@ -9,6 +9,7 @@ import {
   listSharedRecords,
   updateSharedRecord,
   type Flow,
+  type ReferringColumn,
   type Search,
   type SharedRecord,
   type SharedRecords as Records,
@@ -16,7 +17,7 @@ import {
 import { HeaderResizer, useColumnWidths } from './HeaderResizer'
 import { HistoryIcon, PlayIcon, TableIcon } from './icons'
 import { exclude, indexFacets, parse as parseQuery, select } from './query'
-import { RecordDialog } from './RecordDialog'
+import { RecordDialog, type RecordTab } from './RecordDialog'
 import { RecordRunDialog } from './RecordRunDialog'
 import { RunBehavioursDialog } from './Behaviours'
 import { formatTime } from './Runs'
@@ -25,6 +26,7 @@ import { useConfirm } from './Confirm'
 import ErrorBanner from './ErrorBanner'
 import { HomeCrumb } from './Projects'
 import { pageHash } from './address'
+import { slug } from './branchrule'
 import { mayChange, useMe } from './Account'
 
 // How often the records are asked for again, as flows write them.
@@ -113,9 +115,23 @@ function fieldsOf(records: Records): string[] {
   return fields
 }
 
+// The column of the records referring to these by one attribute, apart
+// from every field's.
+const referringColumn = (c: ReferringColumn) => `referring:${c.struct}:${c.attribute}`
+
+// What heads the column: the struct referring, with the attribute when it
+// refers by another too, or a field is called the same.
+function referringLabel(c: ReferringColumn, all: ReferringColumn[], fields: string[]): string {
+  const twice = all.some((o) => o !== c && o.struct === c.struct) || fields.includes(c.name)
+  return twice ? `${c.name} · ${c.attribute}` : c.name
+}
+
 // A shared struct's records as a table, a record per row and a column per
 // field, with its state and the run that last wrote it, so what every flow
-// using the struct made of them reads at a glance. The records can be
+// using the struct made of them reads at a glance. A field referring to
+// another struct's records links to each it names, and what refers to
+// these has a column of its own, such as a ticket's pull requests, each
+// linking to its record (references.go). The records can be
 // searched and sorted by any of them, on the server over every record
 // stored (Search.tsx). A person corrects them here too: adds a record,
 // edits one's fields and state, and deletes those ticked, one or many; and
@@ -132,8 +148,9 @@ export default function RecordsPage({ id }: { id: number }) {
   const [opened, setOpened] = useState<Opened | null>(null)
   // The record being written by hand: one corrected, or a new one.
   const [editing, setEditing] = useState<SharedRecord | 'new' | null>(null)
-  // The tab the record opened opens on: its fields, or its history.
-  const [editTab, setEditTab] = useState<'fields' | 'history'>('fields')
+  // The tab the record opened opens on: its fields, its history, or what
+  // refers to it.
+  const [editTab, setEditTab] = useState<RecordTab>('fields')
   // The records a flow is being started on, a run on each.
   const [running, setRunning] = useState<number[] | null>(null)
   // The records the struct's behaviours are being run on by hand.
@@ -172,6 +189,7 @@ export default function RecordsPage({ id }: { id: number }) {
   }, [changes, loadBehaviours])
 
   const fields = useMemo(() => (records ? fieldsOf(records) : []), [records])
+  const referring = records?.referring ?? []
   const facets = useMemo(() => indexFacets(records?.facets ?? []), [records])
   // The facet each field is searched by (shared.go).
   const keyOf = (field: string) => records?.facets.find((f) => f.kind === 'field' && f.field === field)?.key
@@ -338,6 +356,21 @@ export default function RecordsPage({ id }: { id: number }) {
                         </th>
                         {header('state', 'state', 'State')}
                         {fields.map((f) => header('.' + f, keyOf(f), f, 'data-column'))}
+                        {referring.map((c) => {
+                          const column = referringColumn(c)
+                          const label = referringLabel(c, referring, fields)
+                          return (
+                            <th
+                              key={column}
+                              className="data-column"
+                              style={columns.style(column)}
+                              title={`The ${c.name} records whose ${c.attribute} names each record`}
+                            >
+                              {columns.fit(column, label)}
+                              <HeaderResizer column={column} label={label} columns={columns} />
+                            </th>
+                          )
+                        })}
                         {header('updated', 'updated', 'Updated', undefined, true)}
                         {header('run', 'run', 'Run')}
                       </tr>
@@ -404,6 +437,15 @@ export default function RecordsPage({ id }: { id: number }) {
                                 refTo={records?.refs?.[f]}
                                 markdown={markdown.has(f)}
                                 onOpen={setOpened}
+                              />
+                            ))}
+                            {referring.map((c) => (
+                              <ReferringCell
+                                key={referringColumn(c)}
+                                column={c}
+                                record={r.id}
+                                width={columns.style(referringColumn(c))}
+                                onMore={() => (setEditTab('references'), setEditing(r))}
                               />
                             ))}
                             <td className="data-started" style={columns.style('updated')}>
@@ -558,6 +600,54 @@ function Cell({
       >
         {label}
       </button>
+    </td>
+  )
+}
+
+// The records referring to a record by one attribute, the latest written
+// first, each by its key and state, linking to it on its struct's Records
+// page, searching for its key, or its id when it has none; those past the
+// first few are listed in the record's dialog, which "more" opens.
+function ReferringCell({
+  column,
+  record,
+  width,
+  onMore,
+}: {
+  column: ReferringColumn
+  record: number
+  // The width the column was dragged to, if it was.
+  width: CSSProperties | undefined
+  onMore: () => void
+}) {
+  const cell = column.records[String(record)]
+  if (!cell || cell.total === 0) return <td className="data-cell empty" style={width} />
+  const more = cell.total - cell.records.length
+  return (
+    <td className="data-cell referring-cell" style={width}>
+      <span className="record-refs">
+        {cell.records.map((r) => {
+          const name = r.key || `#${r.id}`
+          const state = r.state || 'no state'
+          const q = r.key && column.keyField ? `@${slug(column.keyField)}:${JSON.stringify(r.key)}` : `id:${r.id}`
+          return (
+            <a
+              key={r.id}
+              className="record-ref"
+              href={pageHash(`#/flows/${column.struct}/records?q=${encodeURIComponent(q)}`)}
+              title={`${column.name} ${name}, ${state}: show it on its Records page`}
+            >
+              {name}
+              <span className="record-ref-state">{state}</span>
+            </a>
+          )
+        })}
+        {more > 0 && (
+          <button className="link-button record-refs-more" title={`Show every ${column.name} record referring to it`} onClick={onMore}>
+            {more} more
+          </button>
+        )}
+      </span>
     </td>
   )
 }

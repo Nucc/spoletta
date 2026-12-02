@@ -98,7 +98,8 @@ export function RecordDialog({
   // history is asked for once its tab first shows, and kept.
   const history = record !== null && struct !== undefined
   const editable = !!onSave && (record === null || isFields(record.content) || !history)
-  const [tab, setTab] = useState<Tab>(editable ? initialTab : 'history')
+  // Whoever can't correct it opens on its history, unless asked for what refers to it.
+  const [tab, setTab] = useState<Tab>(editable || initialTab === 'references' ? initialTab : 'history')
   const [historySeen, setHistorySeen] = useState(tab === 'history')
   const show = (t: Tab) => {
     setTab(t)

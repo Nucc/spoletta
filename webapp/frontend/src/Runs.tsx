@@ -110,6 +110,17 @@ export const ORIGIN_LABELS: Record<RunOrigin, string> = {
   trial: 'A trial',
 }
 
+// What set off a behaviour's run on its record, following "by a behaviour
+// of <struct>": the record changing, or a person running it by hand from
+// the Records page.
+function behaviourCause(run: FlowRun): string {
+  if (run.behaviourRecord === null) return ''
+  if (run.behaviourByHand === null) return ` as its record #${run.behaviourRecord} changed`
+  return run.behaviourByHand
+    ? ` that ${run.behaviourByHand} ran by hand on its record #${run.behaviourRecord}`
+    : ` run by hand on its record #${run.behaviourRecord}`
+}
+
 const STANDINGS = Object.keys(STANDING_LABELS) as RunStanding[]
 const ORIGINS = Object.keys(ORIGIN_LABELS) as RunOrigin[]
 
@@ -467,7 +478,7 @@ export function RunPanel({
         {run.webhook !== null && ` for a delivery to ${webhookLabel(run.webhook)}`}
         {run.behaviour !== null &&
           (run.behaviour
-            ? ` by a behaviour of ${run.behaviour}${run.behaviourRecord !== null ? ` as its record #${run.behaviourRecord} changed` : ''}, storing nothing`
+            ? ` by a behaviour of ${run.behaviour}${behaviourCause(run)}, storing nothing`
             : ' by a behaviour since removed, storing nothing')}
         {run.finishedAt ? (
           ` · took ${formatDuration(run.startedAt, run.finishedAt)}`

@@ -33,6 +33,8 @@ type firingView struct {
 	FlowName  string `json:"flowName"`
 	Record    int64  `json:"record"`
 	Change    int64  `json:"change"`
+	ByHand    bool   `json:"byHand"`
+	FiredBy   string `json:"firedBy"`
 	Status    string `json:"status"`
 	Reason    string `json:"reason"`
 	Run       *int64 `json:"run"`
@@ -466,6 +468,192 @@ func TestBehaviourVersions(t *testing.T) {
 		t.Errorf("turned off: %+v", off)
 	}
 	a.refused("PUT", behaviour, map[string]any{"enabled": true}, http.StatusBadRequest, "its flow is in the trash")
+}
+
+// A person runs a struct's behaviours by hand on records ticked on the
+// Records page, whatever fires them: each behaviour turned on, or those
+// named, runs on each record, given it as it stands, in its state, so only
+// the processes for that state run, its run saying it was run by hand. One
+// on a record waits behind the firings on it noted before, and names the
+// record's latest change as it starts, which the record's history lists it
+// under. Records deleted get none; a behaviour turned off, or of another
+// struct, is refused, as are too many runs at once.
+func TestBehavioursByHand(t *testing.T) {
+	parallel(t)
+	a := newApp(t)
+	pfx := fmt.Sprintf("bm%d", time.Now().UnixNano())
+	res := setupImportOK(a, strings.ReplaceAll(behaviourBoards, "PFX", pfx))
+	ticket := prImported(t, res, pfx+" Ticket")
+	syncFlow := prImported(t, res, pfx+" Sync")
+	name := pfx + " Ticket"
+
+	// Push holds the ticket keyed as gate says until let go.
+	var mu sync.Mutex
+	gate, held := "", make(chan struct{})
+	a.worker.onScript("Push", func(ctx context.Context, run scriptRun) runResult {
+		for _, in := range run.Inputs {
+			var f map[string]string
+			if in.Name != name || json.Unmarshal([]byte(in.Content), &f) != nil {
+				continue
+			}
+			mu.Lock()
+			wait := gate != "" && f["key"] == gate
+			mu.Unlock()
+			if wait {
+				select {
+				case <-held:
+				case <-ctx.Done():
+				}
+			}
+			return runResult{OK: true, Output: `{"data": "pushed ` + f["key"] + `"}`}
+		}
+		return runResult{Error: fmt.Sprintf("given no ticket but %+v", run.Inputs)}
+	})
+	a.worker.onScript("Move", func(context.Context, scriptRun) runResult { return runResult{OK: true, Output: `{"data": "moved"}`} })
+
+	pubPublish(a, syncFlow, "")
+	path := fmt.Sprintf("/api/structs/%d/behaviours", ticket)
+	var moved behaviourRow
+	a.call("POST", path, map[string]any{"flow": syncFlow, "states": []string{"in progress"}}, http.StatusCreated, &moved)
+	byHand := fmt.Sprintf("/api/structs/%d/records/behaviours", ticket)
+
+	// An open ticket and one in progress, neither of which fired anything.
+	open := taskRecord(a, ticket, map[string]any{"key": "T-1", "summary": "Login fails", "assignee": ""}, "open")
+	going := taskRecord(a, ticket, map[string]any{"key": "T-2", "summary": "Export", "assignee": "ada"}, "in progress")
+	a.refused("POST", byHand, map[string]any{"ids": []int64{}}, http.StatusBadRequest, "name the records")
+
+	// Run by hand on both, naming no behaviour, the one turned on runs on
+	// each: the open ticket given open, so Push runs and Move, waiting for
+	// in progress, doesn't; the other given in progress, so both run.
+	var noted struct {
+		Records int `json:"records"`
+		Runs    int `json:"runs"`
+	}
+	a.call("POST", byHand, map[string]any{"ids": []int64{open.ID, going.ID}}, http.StatusOK, &noted)
+	if noted.Records != 2 || noted.Runs != 2 {
+		t.Errorf("noted %+v, want 2 runs on 2 records", noted)
+	}
+	rs := waitBehaviourRuns(a, syncFlow, 2, "the runs by hand")
+	runOn := map[int64]run{}
+	for _, r := range rs {
+		if r.BehaviourRecord != nil {
+			runOn[*r.BehaviourRecord] = r
+		}
+		if r.BehaviourByHand == nil || *r.BehaviourByHand != "" || r.Behaviour == nil || *r.Behaviour != name {
+			t.Errorf("run %d started by %v, by hand %v, want %s's behaviour run by hand by nobody signed in", r.ID, r.Behaviour, r.BehaviourByHand, name)
+		}
+	}
+	given := func(d runDetail) string {
+		for _, o := range d.Objects {
+			if o.Name == name {
+				return o.State + " " + o.Content
+			}
+		}
+		return ""
+	}
+	d := a.finish(runOn[open.ID].ID)
+	if d.Status != runDone {
+		t.Fatalf("the run on the open ticket ended %s: %s", d.Status, describeSteps(d))
+	}
+	onlyStep(t, d, "Push")
+	if ss := stepsOf(d, "Move"); len(ss) != 0 {
+		t.Errorf("Move ran on the open ticket: %s", describeSteps(d))
+	}
+	if g := given(d); !strings.HasPrefix(g, "open ") || !strings.Contains(g, `"T-1"`) {
+		t.Errorf("the run on T-1 was given %s, want it open", g)
+	}
+	d = a.finish(runOn[going.ID].ID)
+	onlyStep(t, d, "Push")
+	onlyStep(t, d, "Move")
+	var logs []struct {
+		Message string `json:"message"`
+	}
+	a.call("GET", fmt.Sprintf("/api/runs/%d/logs", d.ID), nil, http.StatusOK, &logs)
+	if !slices.ContainsFunc(logs, func(l struct {
+		Message string `json:"message"`
+	}) bool {
+		return strings.Contains(l.Message, fmt.Sprintf("run by hand on its record %d", going.ID))
+	}) {
+		t.Errorf("the run's log says %+v", logs)
+	}
+	cs := recordChangesOf(a, ticket, open.ID)
+	if len(cs) != 1 || len(cs[0].Fired) != 1 || !cs[0].Fired[0].ByHand || cs[0].Fired[0].Status != "started" ||
+		cs[0].Fired[0].Run == nil || *cs[0].Fired[0].Run != runOn[open.ID].ID {
+		t.Errorf("T-1's history: %s; fired %+v", describeChanges(cs), firedOf(cs))
+	}
+	var listed struct {
+		Behaviours []behaviourRow `json:"behaviours"`
+	}
+	a.call("GET", path, nil, http.StatusOK, &listed)
+	if len(listed.Behaviours) != 1 || len(listed.Behaviours[0].Latest) == 0 || !listed.Behaviours[0].Latest[0].ByHand {
+		t.Errorf("the struct lists %+v", listed.Behaviours)
+	}
+
+	// One on a ticket whose change fired a run still going waits for it,
+	// listed under the ticket's latest change; then it runs, given the
+	// ticket as it stands as it starts, after a later edit too, which fires
+	// nothing as it doesn't enter in progress.
+	three := taskRecord(a, ticket, map[string]any{"key": "T-3", "summary": "Search", "assignee": ""}, "open")
+	mu.Lock()
+	gate = "T-3"
+	mu.Unlock()
+	a.call("PUT", fmt.Sprintf("/api/structs/%d/records/%d", ticket, three.ID),
+		map[string]any{"content": map[string]any{"key": "T-3", "summary": "Search", "assignee": ""}, "state": "in progress"}, http.StatusOK, nil)
+	rs = waitBehaviourRuns(a, syncFlow, 3, "the run T-3 entering in progress fired")
+	first := rs[2]
+	a.waitStep(first.ID, "Push", "active")
+	a.call("POST", byHand, map[string]any{"ids": []int64{three.ID}, "behaviours": []int64{moved.ID}}, http.StatusOK, &noted)
+	a.call("PUT", fmt.Sprintf("/api/structs/%d/records/%d", ticket, three.ID),
+		map[string]any{"content": map[string]any{"key": "T-3", "summary": "Search on Safari", "assignee": ""}, "state": "in progress"}, http.StatusOK, nil)
+	time.Sleep(2 * time.Second)
+	if rs := behaviourRuns(a, syncFlow); len(rs) != 3 {
+		t.Fatalf("%d runs of the sync flow while the first on T-3 goes, want 3", len(rs))
+	}
+	cs = recordChangesOf(a, ticket, three.ID)
+	if len(cs) != 3 || len(cs[1].Fired) != 2 || !cs[1].Fired[1].ByHand || cs[1].Fired[1].Status != "pending" {
+		t.Errorf("T-3's history while its run by hand waits: %s; fired %+v", describeChanges(cs), firedOf(cs))
+	}
+	close(held)
+	ended := a.finish(first.ID)
+	rs = waitBehaviourRuns(a, syncFlow, 4, "the run by hand on T-3")
+	last := a.finish(rs[3].ID)
+	if last.StartedAt.Before(*ended.FinishedAt) {
+		t.Errorf("the run by hand on T-3 started %v, before the one before it ended %v", last.StartedAt, *ended.FinishedAt)
+	}
+	if g := given(last); !strings.Contains(g, "Search on Safari") {
+		t.Errorf("the run by hand on T-3 was given %s, want it as it stands", g)
+	}
+	cs = recordChangesOf(a, ticket, three.ID)
+	if len(cs) != 3 || len(cs[0].Fired) != 1 || !cs[0].Fired[0].ByHand || cs[0].Fired[0].Status != "started" || len(cs[1].Fired) != 1 {
+		t.Errorf("T-3's history once its run by hand started: %s; fired %+v", describeChanges(cs), firedOf(cs))
+	}
+
+	// A record deleted gets none; too many runs at once, a behaviour of
+	// another struct and one turned off are refused.
+	a.call("POST", fmt.Sprintf("/api/structs/%d/records/delete", ticket), map[string]any{"ids": []int64{open.ID}}, http.StatusOK, nil)
+	a.call("POST", byHand, map[string]any{"ids": []int64{open.ID}}, http.StatusOK, &noted)
+	if noted.Records != 0 || noted.Runs != 0 {
+		t.Errorf("noted %+v on a record deleted, want none", noted)
+	}
+	many := make([]int64, 1001)
+	for i := range many {
+		many[i] = going.ID
+	}
+	a.refused("POST", byHand, map[string]any{"ids": many}, http.StatusBadRequest, "at most 1000")
+	other := fmt.Sprintf("bo%d", time.Now().UnixNano())
+	res = setupImportOK(a, strings.ReplaceAll(behaviourBoards, "PFX", other))
+	otherFlow := prImported(t, res, other+" Sync")
+	pubPublish(a, otherFlow, "")
+	var elsewhere behaviourRow
+	a.call("POST", fmt.Sprintf("/api/structs/%d/behaviours", prImported(t, res, other+" Ticket")),
+		map[string]any{"flow": otherFlow, "states": []string{"in progress"}}, http.StatusCreated, &elsewhere)
+	a.refused("POST", byHand, map[string]any{"ids": []int64{going.ID}, "behaviours": []int64{elsewhere.ID}}, http.StatusNotFound, "no such behaviour")
+	a.call("PUT", fmt.Sprintf("%s/%d", path, moved.ID), map[string]any{"enabled": false}, http.StatusOK, nil)
+	a.refused("POST", byHand, map[string]any{"ids": []int64{going.ID}, "behaviours": []int64{moved.ID}}, http.StatusBadRequest, "is off")
+	a.refused("POST", byHand, map[string]any{"ids": []int64{going.ID}}, http.StatusBadRequest, "no behaviour turned on")
+	if rs := behaviourRuns(a, syncFlow); len(rs) != 4 {
+		t.Errorf("%d runs of the sync flow, want 4", len(rs))
+	}
 }
 
 // Each change's firings, the latest change first.

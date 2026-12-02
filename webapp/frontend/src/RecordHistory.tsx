@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { getRecordChanges, type FieldChange, type RecordChange, type RecordChanges } from './api'
-import { FiringLine } from './Behaviours'
+import { byHandPhrase, FiringLine } from './Behaviours'
 import { AgentIcon, ConnectorIcon, FlowIcon, HumanIcon, LockIcon, PencilIcon, ScriptIcon } from './icons'
 import { formatTime } from './Runs'
 import { pageHash } from './address'
@@ -208,7 +208,8 @@ function Entry({ c, latest, fields, onNavigate }: { c: RecordChange; latest: boo
           <ul className="record-history-fired" aria-label="Behaviours it fired">
             {c.fired.map((f) => (
               <li key={f.id}>
-                ↪ {f.flowName || 'A flow you don’t see'}, a behaviour: <FiringLine f={f} onNavigate={onNavigate} />
+                ↪ {f.flowName || 'A flow you don’t see'}, a behaviour{f.byHand && ` run ${byHandPhrase(f.firedBy)}`}:{' '}
+                <FiringLine f={f} onNavigate={onNavigate} />
               </li>
             ))}
           </ul>

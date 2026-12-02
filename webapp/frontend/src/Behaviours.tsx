@@ -1,8 +1,9 @@
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import {
   addBehaviour,
   deleteBehaviour,
   getBehaviours,
+  runBehaviours,
   updateBehaviour,
   type Behaviour,
   type BehaviourFields,
@@ -27,7 +28,9 @@ import { TrashIcon } from './icons'
 // change the struct add, change, turn off and remove them. A copy's panel
 // lists them read-only (CopyBehaviours), so a flow moving records shows
 // what moving them sets off, and a flow a behaviour runs says so beside its
-// name on its board (BehaviourOf). See behaviours.go.
+// name on its board (BehaviourOf). The Records page runs them by hand on the
+// records ticked (RunBehavioursDialog), to bring the other system up to
+// date. See behaviours.go.
 
 // What fires a behaviour, as a phrase following "When".
 export function trigger(b: { states: string[]; fields: string[] }): string {
@@ -38,6 +41,10 @@ export function trigger(b: { states: string[]; fields: string[] }): string {
 }
 
 const flowLabel = (b: { flowName: string; hidden?: boolean }) => (b.flowName ? b.flowName : 'a flow you don’t see')
+
+// Who ran a firing by hand, as a phrase following "run": "by hand", with
+// "by" whoever did when known.
+export const byHandPhrase = (firedBy?: string) => `by hand${firedBy ? ` by ${firedBy}` : ''}`
 
 // How a firing went: waiting, its run and how it stands, or why it was
 // skipped.
@@ -265,7 +272,8 @@ export function StructBehaviours({
           nothing it does. While it is on, the flow’s board says it runs as one, Run and Publish refuse a board of it that
           would change something here, and the flow keeps a version published; turn it off to change that. Name the fields
           to push, not one the other system sets on every update, such as its updated time, if a webhook brings it back
-          here: each push would bring a new one back and fire it again.
+          here: each push would bring a new one back and fire it again. To bring the other system up to date with records it
+          missed, tick them on the Records page and press Run behaviours.
         </>,
       )}
       {error && <small className="panel-warning">{error}</small>}
@@ -303,7 +311,10 @@ export function StructBehaviours({
                 {b.problem && <small className="panel-warning">{b.problem}</small>}
                 {b.latest[0] && (
                   <small className="panel-note">
-                    Last fired {formatTime(b.latest[0].at)} by record #{b.latest[0].record}: <FiringLine f={b.latest[0]} />
+                    {b.latest[0].byHand
+                      ? `Last run ${byHandPhrase(b.latest[0].firedBy)} on record #${b.latest[0].record} ${formatTime(b.latest[0].at)}`
+                      : `Last fired ${formatTime(b.latest[0].at)} by record #${b.latest[0].record}`}
+                    : <FiringLine f={b.latest[0]} />
                   </small>
                 )}
                 {editable && (
@@ -374,5 +385,141 @@ export function CopyBehaviours({ struct, structName }: { struct: number; structN
         ))}
       </ul>
     </div>
+  )
+}
+
+// Runs behaviours of a struct by hand on records of it ticked on the Records
+// page, whatever fires them, to bring the other system up to date with
+// records it missed or got wrong: each behaviour ticked runs its flow on
+// each record as the record stands when the run starts, in its state, after
+// the runs already waiting on it. Only behaviours turned on that could run
+// now are offered, all ticked; the runs are each behaviour's, as a change
+// firing it would start them. See fireByHand in behaviours.go.
+export function RunBehavioursDialog({
+  struct,
+  name,
+  records,
+  onClose,
+}: {
+  struct: number
+  // The struct's name.
+  name: string
+  // The records ticked, by id.
+  records: number[]
+  onClose: () => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const [data, setData] = useState<Behaviours | null>(null)
+  const [picked, setPicked] = useState<number[]>([])
+  const [noted, setNoted] = useState<{ records: number; runs: number } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    const dialog = ref.current
+    if (!dialog) return
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+
+  useEffect(() => {
+    getBehaviours(struct, false)
+      .then((d) => {
+        setData(d)
+        setPicked(d.behaviours.filter((b) => b.enabled && !b.problem).map((b) => b.id))
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+  }, [struct])
+
+  const run = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      setNoted(await runBehaviours(struct, records, picked))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+    setBusy(false)
+  }
+
+  const one = records.length === 1
+  const title = `Run behaviours on ${one ? `record ${records[0]}` : `${records.length} records`} of ${name}`
+  const on = data?.behaviours.filter((b) => b.enabled) ?? []
+  const off = (data?.behaviours.length ?? 0) - on.length
+  const runs = records.length * picked.length
+  return (
+    <dialog ref={ref} className="review-dialog record-run-dialog" aria-label={title} onClose={onClose} onKeyDown={(e) => e.stopPropagation()}>
+      <header className="panel-header">
+        <h2>{title}</h2>
+        <button className="panel-close" onClick={onClose} aria-label="Close">
+          ×
+        </button>
+      </header>
+      {noted ? (
+        <div className="record-form">
+          <p>
+            {noted.runs === 0
+              ? `None of the ${one ? 'record' : 'records'} is there any more, so nothing runs.`
+              : `${noted.runs} ${noted.runs === 1 ? 'run starts' : 'runs start'} in a moment, on ${noted.records} ${noted.records === 1 ? 'record' : 'records'}, each once the runs already waiting on its record are through. A record's History tab shows how its runs went, and the run list's A behaviour filter lists them.`}
+          </p>
+          <div className="review-actions">
+            <button type="button" onClick={onClose}>
+              Close
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="record-form">
+          {data === null ? (
+            !error && <p className="panel-note">Loading…</p>
+          ) : on.length === 0 ? (
+            <p className="panel-note">
+              {name} has no behaviour turned on. Add one, or turn one on, in its object’s panel on its board.
+            </p>
+          ) : (
+            <>
+              <p className="panel-note">
+                Each behaviour ticked runs its flow on {one ? 'the record' : 'each record'} as it stands when the run starts, in its
+                state, whatever usually fires it, to bring the other system up to date. Runs on one record go one at a time, after
+                those already waiting on it, and store nothing here.
+              </p>
+              <fieldset className="record-run-flows">
+                <legend>Behaviours</legend>
+                {on.map((b) => (
+                  <label key={b.id} className="run-behaviour">
+                    <input
+                      type="checkbox"
+                      checked={picked.includes(b.id)}
+                      disabled={!!b.problem}
+                      onChange={(e) => setPicked((p) => (e.target.checked ? [...p, b.id] : p.filter((x) => x !== b.id)))}
+                    />
+                    <span>
+                      Run <strong>{flowLabel(b)}</strong>, which runs when {trigger(b)}
+                      {b.by && <small className="panel-note">Its runs are {b.by}’s.</small>}
+                      {b.problem && <small className="panel-warning">It can’t run: {b.problem}</small>}
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+              {off > 0 && (
+                <p className="panel-note">
+                  {off === 1 ? 'A behaviour turned off isn’t' : `${off} behaviours turned off aren’t`} offered; turn{' '}
+                  {off === 1 ? 'it' : 'them'} on in the struct’s panel to run {off === 1 ? 'it' : 'them'}.
+                </p>
+              )}
+            </>
+          )}
+          {error && <p className="panel-warning">{error}</p>}
+          <div className="review-actions">
+            <button type="button" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="button" disabled={picked.length === 0 || busy} onClick={run}>
+              {runs <= 1 ? 'Run' : `Start ${runs} runs`}
+            </button>
+          </div>
+        </div>
+      )}
+    </dialog>
   )
 }

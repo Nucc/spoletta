@@ -10488,6 +10488,37 @@ select.flow-owner:disabled {
   height: 11px;
 }
 
+/* Runs the struct's behaviours on each record ticked: Run's outlined twin,
+   as it starts runs too, but of the flows the behaviours name. */
+.records-behaviours {
+  padding: 3px 12px;
+  font-size: 13px;
+  color: #1a7f37;
+  background: #fff;
+  border: 1px solid #1a7f37;
+  border-radius: 14px;
+  cursor: pointer;
+}
+
+.records-behaviours:hover {
+  color: #fff;
+  background: #1a7f37;
+}
+
+/* A behaviour offered to run by hand: what it runs, then whose its runs
+   are and why it can't run, each on a line of its own. */
+.record-run-flows label.run-behaviour {
+  align-items: flex-start;
+}
+
+.run-behaviour input {
+  margin-top: 3px;
+}
+
+.run-behaviour small {
+  display: block;
+}
+
 /* The main page (FlowList.tsx): the search and New along the top, a rail
    at the side picking what to show, and a block of each kind, a row each,
    the rail staying in place as the list scrolls. */

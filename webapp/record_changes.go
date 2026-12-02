@@ -140,7 +140,7 @@ func noteRecordChange(ctx context.Context, tx *sql.Tx, record int64, by recordCh
 			if _, err := tx.ExecContext(ctx, "DELETE FROM record_changes WHERE id = ?", last[0].id); err != nil {
 				return err
 			}
-			return unfireBehaviours(ctx, tx, last[0].id)
+			return unfireBehaviours(ctx, tx, last[0].id, last[1].id)
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE record_changes SET content = ?, state = ?, changed_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
 			content, state, last[0].id); err != nil {

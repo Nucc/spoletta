@@ -4,6 +4,7 @@ import { cellText, searchable, ValueDialog, type Opened } from './FlowData'
 import {
   addSharedRecord,
   deleteSharedRecords,
+  getBehaviours,
   getFlow,
   listSharedRecords,
   updateSharedRecord,
@@ -17,6 +18,7 @@ import { HistoryIcon, PlayIcon, TableIcon } from './icons'
 import { exclude, indexFacets, parse as parseQuery, select } from './query'
 import { RecordDialog } from './RecordDialog'
 import { RecordRunDialog } from './RecordRunDialog'
+import { RunBehavioursDialog } from './Behaviours'
 import { formatTime } from './Runs'
 import { ariaSort, FacetList, QueryBar, SortButton, TimeRange, useSearch } from './Search'
 import { useConfirm } from './Confirm'
@@ -119,7 +121,9 @@ function fieldsOf(records: Records): string[] {
 // edits one's fields and state, and deletes those ticked, one or many; and
 // drags a column's header edge to widen or narrow it. And starts a flow
 // querying them on one record, or on each of those ticked
-// (RecordRunDialog.tsx).
+// (RecordRunDialog.tsx), and runs the struct's behaviours on those ticked,
+// to bring the other system they mirror up to date (RunBehavioursDialog in
+// Behaviours.tsx).
 export default function RecordsPage({ id }: { id: number }) {
   const [flow, setFlow] = useState<Flow | null>(null)
   const [flowError, setFlowError] = useState<string | null>(null)
@@ -132,6 +136,17 @@ export default function RecordsPage({ id }: { id: number }) {
   const [editTab, setEditTab] = useState<'fields' | 'history'>('fields')
   // The records a flow is being started on, a run on each.
   const [running, setRunning] = useState<number[] | null>(null)
+  // The records the struct's behaviours are being run on by hand.
+  const [syncing, setSyncing] = useState<number[] | null>(null)
+  // Whether the struct has a behaviour turned on to run on them; asked as
+  // the page opens and again as the dialog running them closes.
+  const [behaviours, setBehaviours] = useState(false)
+  const loadBehaviours = useCallback(() => {
+    getBehaviours(id, false).then(
+      (d) => setBehaviours(d.behaviours.some((b) => b.enabled)),
+      () => setBehaviours(false),
+    )
+  }, [id])
   const [ticked, setTicked] = useState<Set<number>>(new Set())
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirm, confirmDialog] = useConfirm()
@@ -151,6 +166,10 @@ export default function RecordsPage({ id }: { id: number }) {
   useEffect(() => {
     if (flow) document.title = `Records · ${flow.name} · Spoletta`
   }, [flow])
+
+  useEffect(() => {
+    if (changes) loadBehaviours()
+  }, [changes, loadBehaviours])
 
   const fields = useMemo(() => (records ? fieldsOf(records) : []), [records])
   const facets = useMemo(() => indexFacets(records?.facets ?? []), [records])
@@ -278,6 +297,15 @@ export default function RecordsPage({ id }: { id: number }) {
                     <button className="records-run" onClick={() => setRunning([...ticked])} title="Run a flow on each record ticked">
                       <PlayIcon /> Run
                     </button>
+                    {behaviours && (
+                      <button
+                        className="records-behaviours"
+                        onClick={() => setSyncing([...ticked])}
+                        title={`Run ${name}'s behaviours on each record ticked, as it stands, to bring the other system up to date`}
+                      >
+                        Run behaviours
+                      </button>
+                    )}
                     <button className="link-button danger" onClick={deleteTicked}>
                       Delete
                     </button>
@@ -452,6 +480,9 @@ export default function RecordsPage({ id }: { id: number }) {
         />
       )}
       {running !== null && <RecordRunDialog struct={id} name={name} records={running} onClose={() => (setRunning(null), load())} />}
+      {syncing !== null && (
+        <RunBehavioursDialog struct={id} name={name} records={syncing} onClose={() => (setSyncing(null), loadBehaviours())} />
+      )}
       {confirmDialog}
       {opened && <ValueDialog opened={opened} onOpen={setOpened} onClose={() => setOpened(null)} onFilter={filterBy} />}
     </div>

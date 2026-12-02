@@ -586,6 +586,9 @@ type run struct {
 	// behaviour is removed, with the record it was started on.
 	Behaviour       *string `json:"behaviour"`
 	BehaviourRecord *int64  `json:"behaviourRecord"`
+	// Who ran the behaviour by hand on the record, empty without sign-in;
+	// null when a change of the record fired it.
+	BehaviourByHand *string `json:"behaviourByHand"`
 	// For a trial: the process a person tried in it.
 	TrialOf     *int64     `json:"trialOf"`
 	TrialOfName string     `json:"trialOfName"`

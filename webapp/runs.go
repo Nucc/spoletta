@@ -59,6 +59,9 @@ type run struct {
 	// removed. See behaviours.go.
 	Behaviour       *string `json:"behaviour"`
 	BehaviourRecord *int64  `json:"behaviourRecord"`
+	// Who ran the behaviour by hand on the record from the Records page, by
+	// name, empty without sign-in; null when a change of the record fired it.
+	BehaviourByHand *string `json:"behaviourByHand"`
 	behaviourID     *int64
 	// For a trial: the process a person tried in it, kept after it is
 	// deleted; see trials.go.
@@ -72,7 +75,8 @@ type run struct {
 // refers to.
 var runColumns = "id, flow_id, status, status = '" + runRunning + "' AND " + runWaiting + ", version_id, parent_run_id, process_ref, process_name, rerun_of, rerun_from, rerun_from_name, item_key, schedule_id, " + userLabelColumn("started_by") + ", COALESCE((SELECT k.name FROM api_keys k WHERE k.id = api_key_id), ''), CASE WHEN webhook_id IS NOT NULL THEN COALESCE((SELECT h.name FROM webhooks h WHERE h.id = webhook_id), '') END, record_id, " +
 	"CASE WHEN behaviour_id IS NOT NULL THEN COALESCE((SELECT bs.name FROM behaviours b JOIN flows bs ON bs.id = b.struct_id WHERE b.id = behaviour_id), '') END, " +
-	"(SELECT bf.record_id FROM behaviour_firings bf WHERE bf.run_id = runs.id LIMIT 1), behaviour_id, trial_of, trial_of_name, started_at, finished_at"
+	"(SELECT bf.record_id FROM behaviour_firings bf WHERE bf.run_id = runs.id LIMIT 1), " +
+	"(SELECT IF(bf.by_hand, " + userLabelColumn("bf.fired_by") + ", NULL) FROM behaviour_firings bf WHERE bf.run_id = runs.id LIMIT 1), behaviour_id, trial_of, trial_of_name, started_at, finished_at"
 
 // The tokens a step's model calls took in, those read from the provider's
 // cache among them, and gave out, and what they cost in dollars, as the
@@ -136,7 +140,7 @@ func runUsage(ctx context.Context, db *sql.DB, run int64) (map[int64]*stepUsage,
 }
 
 func scanRun(row interface{ Scan(...any) error }, rn *run) error {
-	return row.Scan(&rn.ID, &rn.Flow, &rn.Status, &rn.Waiting, &rn.Version, &rn.Parent, &rn.Process, &rn.ProcessName, &rn.RerunOf, &rn.RerunFrom, &rn.RerunFromName, &rn.ItemKey, &rn.Schedule, &rn.StartedBy, &rn.APIKey, &rn.Webhook, &rn.Record, &rn.Behaviour, &rn.BehaviourRecord, &rn.behaviourID, &rn.TrialOf, &rn.TrialOfName, &rn.StartedAt, &rn.FinishedAt)
+	return row.Scan(&rn.ID, &rn.Flow, &rn.Status, &rn.Waiting, &rn.Version, &rn.Parent, &rn.Process, &rn.ProcessName, &rn.RerunOf, &rn.RerunFrom, &rn.RerunFromName, &rn.ItemKey, &rn.Schedule, &rn.StartedBy, &rn.APIKey, &rn.Webhook, &rn.Record, &rn.Behaviour, &rn.BehaviourRecord, &rn.BehaviourByHand, &rn.behaviourID, &rn.TrialOf, &rn.TrialOfName, &rn.StartedAt, &rn.FinishedAt)
 }
 
 // A step is one execution of a process in a run. A process can run several

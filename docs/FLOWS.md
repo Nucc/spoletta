@@ -831,6 +831,17 @@ repositories:
       **History** tab shows under each change the behaviours it fired, with
       their runs or why they didn't run; the run list's **A behaviour**
       picks their runs.
+    - To bring the other system up to date with records it missed or got
+      wrong, such as those from before a behaviour was added or changed
+      while it was off, tick them on the struct's **Records** page and
+      press **Run behaviours**: each behaviour ticked in its dialog, those
+      turned on that could run now, runs its flow on each record whatever
+      fires it, at most 1000 runs at once. Each run is given the record as
+      it stands when it starts, in its state, so only the processes for
+      that state run: a record still `open` doesn't move the issue to In
+      Progress. It runs after the runs already waiting on the record, its
+      runs are the behaviour's, as any firing's, and the record's
+      **History**, the run's panel and its log say who ran it by hand.
     - If a webhook brings the other system's changes back into the
       records, name the fields to push, never one the other system sets on
       every update (its updated time): a push brings a new one back, which

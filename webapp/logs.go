@@ -137,9 +137,14 @@ func logRunStarted(db *sql.DB, id int64) {
 	case rn.Webhook != nil:
 		msg += ", for a delivery to a webhook since removed"
 	}
-	// Started by a struct's behaviour as a record changed; see behaviours.go.
-	// A re-run of its run is the behaviour's too, but no change fired it.
+	// Started by a struct's behaviour as a record changed, or as a person
+	// ran it on the record; see behaviours.go. A re-run of its run is the
+	// behaviour's too, but no change fired it.
 	switch {
+	case rn.Behaviour != nil && *rn.Behaviour != "" && rn.BehaviourRecord != nil && rn.BehaviourByHand != nil && *rn.BehaviourByHand != "":
+		msg += fmt.Sprintf(", by a behaviour of %q that %s ran by hand on its record %d, so it stores nothing", *rn.Behaviour, *rn.BehaviourByHand, *rn.BehaviourRecord)
+	case rn.Behaviour != nil && *rn.Behaviour != "" && rn.BehaviourRecord != nil && rn.BehaviourByHand != nil:
+		msg += fmt.Sprintf(", by a behaviour of %q run by hand on its record %d, so it stores nothing", *rn.Behaviour, *rn.BehaviourRecord)
 	case rn.Behaviour != nil && *rn.Behaviour != "" && rn.BehaviourRecord != nil:
 		msg += fmt.Sprintf(", by a behaviour of %q as its record %d changed, so it stores nothing", *rn.Behaviour, *rn.BehaviourRecord)
 	case rn.Behaviour != nil && *rn.Behaviour != "":

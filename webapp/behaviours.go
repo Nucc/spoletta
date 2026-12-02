@@ -70,6 +70,20 @@ import (
 // skipped saying why, which the
 // record's history shows beside the change, as it shows each run a change
 // started. Behaviours aren't in versions or setup files.
+//
+// A person may also run behaviours on records by hand, from the Records
+// page, to bring the other system up to date with records it missed or
+// got wrong, such as after the behaviour was added or while it was off.
+// Each behaviour ticked fires on each record ticked whatever fires it, a
+// firing marked by hand, with who asked (fireByHand). Whoever may change
+// the struct may, as editing a record by hand would fire it anyway, and
+// its runs are the behaviour's as any firing's, so the other system hears
+// from the same account. It waits behind the firings on its record noted
+// before it, as any firing does, and is due at once, nothing settling; as
+// its run starts it names the record's latest change, whose record it is
+// given, so its run brings the record as it stands then, in its state,
+// and the record's history lists it under that change. The changes the
+// record takes meanwhile neither take it back nor make it wait again.
 
 // How a firing stands: waiting to start, started as a run, or skipped.
 const (
@@ -85,6 +99,10 @@ const behaviourSettle = "INTERVAL 2 SECOND"
 
 // How many of a behaviour's latest firings its list shows.
 const behaviourLatest = 5
+
+// How many firings, a run each, a person asks for at once at most: the
+// records ticked times the behaviours.
+const maxHandFirings = 1000
 
 // A behaviour as its struct's panel lists it.
 type behaviour struct {
@@ -119,6 +137,10 @@ type behaviourFiring struct {
 	FlowName string `json:"flowName"`
 	Record   int64  `json:"record"`
 	Change   int64  `json:"change"`
+	// Whether a person asked for it on the Records page rather than the
+	// change firing it, and who, by name, empty without sign-in.
+	ByHand  bool   `json:"byHand"`
+	FiredBy string `json:"firedBy,omitempty"`
 	// pending, started or skipped, with why it was skipped.
 	Status string `json:"status"`
 	Reason string `json:"reason,omitempty"`
@@ -189,9 +211,11 @@ func fireBehaviours(ctx context.Context, tx *sql.Tx, project, store, record, cha
 	}
 	for _, b := range bs {
 		fires := before != nil && firesOn(b.states, b.fields, *before, after)
+		// A firing a person asked for names the change it was asked on, but
+		// the change didn't fire it, so it stays whatever the change takes in.
 		if again {
 			if !fires {
-				if _, err := tx.ExecContext(ctx, "DELETE FROM behaviour_firings WHERE change_id = ? AND behaviour_id = ? AND status = ?", change, b.id, firingPending); err != nil {
+				if _, err := tx.ExecContext(ctx, "DELETE FROM behaviour_firings WHERE change_id = ? AND behaviour_id = ? AND status = ? AND NOT by_hand", change, b.id, firingPending); err != nil {
 					return err
 				}
 				continue
@@ -199,12 +223,12 @@ func fireBehaviours(ctx context.Context, tx *sql.Tx, project, store, record, cha
 			// Asked rather than counted from the update, which MySQL counts
 			// as none when it leaves the time as it was.
 			var waiting bool
-			if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM behaviour_firings WHERE change_id = ? AND behaviour_id = ? AND status = ?)",
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM behaviour_firings WHERE change_id = ? AND behaviour_id = ? AND status = ? AND NOT by_hand)",
 				change, b.id, firingPending).Scan(&waiting); err != nil {
 				return err
 			}
 			if waiting {
-				if _, err := tx.ExecContext(ctx, "UPDATE behaviour_firings SET due_at = CURRENT_TIMESTAMP(3) + "+behaviourSettle+" WHERE change_id = ? AND behaviour_id = ? AND status = ?",
+				if _, err := tx.ExecContext(ctx, "UPDATE behaviour_firings SET due_at = CURRENT_TIMESTAMP(3) + "+behaviourSettle+" WHERE change_id = ? AND behaviour_id = ? AND status = ? AND NOT by_hand",
 					change, b.id, firingPending); err != nil {
 					return err
 				}
@@ -223,10 +247,59 @@ func fireBehaviours(ctx context.Context, tx *sql.Tx, project, store, record, cha
 }
 
 // Takes back the firings waiting on a change that went, as the record
-// came back to how it was before the step making it.
-func unfireBehaviours(ctx context.Context, tx *sql.Tx, change int64) error {
-	_, err := tx.ExecContext(ctx, "DELETE FROM behaviour_firings WHERE change_id = ? AND status = ?", change, firingPending)
+// came back to how it was before the step making it, the one before. Those
+// a person asked for stay, naming that one now, as the record stands so
+// again; they name the latest as they start anyway (startFiring).
+func unfireBehaviours(ctx context.Context, tx *sql.Tx, change, before int64) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM behaviour_firings WHERE change_id = ? AND status = ? AND NOT by_hand", change, firingPending); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "UPDATE behaviour_firings SET change_id = ? WHERE change_id = ? AND status = ? AND by_hand", before, change, firingPending)
 	return err
+}
+
+// Notes a firing of each of the behaviours on each of the records of store
+// named that isn't deleted, as the person user asks on the Records page,
+// whatever fires them, saying how many records they were noted on. Each
+// names the record's latest change, read under a lock of its row, as a
+// change is noted, so it comes after the firings that change and those
+// before it noted, and is due now, as nothing is settling. The behaviours are the
+// struct's, checked by the caller.
+func fireByHand(ctx context.Context, db *sql.DB, store int64, records, behaviours []int64, user *int64) (int, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var live []int64
+	err = scanAll(ctx, tx, "SELECT id FROM shared_records WHERE object_id = ? AND deleted_at IS NULL AND id IN "+placeholders(len(records))+" ORDER BY id FOR UPDATE",
+		func(rows *sql.Rows) error {
+			var id int64
+			err := rows.Scan(&id)
+			live = append(live, id)
+			return err
+		}, append([]any{store}, int64Args(records)...)...)
+	if err != nil || len(live) == 0 {
+		return 0, err
+	}
+	// Record by record, each behaviour in the order it was added, so the
+	// sweep starts them so. A record with no change, which every write
+	// notes, gets none. In the record's project, which is the behaviour's.
+	args := append([]any{user}, int64Args(behaviours)...)
+	args = append(args, int64Args(live)...)
+	res, err := tx.ExecContext(ctx, `INSERT INTO behaviour_firings (project_id, behaviour_id, record_id, change_id, by_hand, fired_by)
+		SELECT r.project_id, b.id, r.id, c.id, TRUE, ? FROM shared_records r
+			JOIN record_changes c ON c.id = (SELECT MAX(l.id) FROM record_changes l WHERE l.record_id = r.id)
+			JOIN behaviours b ON b.project_id = r.project_id AND b.id IN `+placeholders(len(behaviours))+`
+		WHERE r.id IN `+placeholders(len(live))+` ORDER BY r.id, b.id`, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	return int(n) / len(behaviours), tx.Commit()
 }
 
 // Whether run, or the run at its top, was started by a behaviour, so it
@@ -513,12 +586,12 @@ func startFiring(ctx context.Context, db *sql.DB, eng *engine, signIn bool, id i
 	defer tx.Rollback()
 	var behaviourID, record, change, project, structID, flow int64
 	var by sql.NullInt64
-	var enabled, behind bool
+	var enabled, behind, byHand bool
 	var structName string
-	err = tx.QueryRowContext(ctx, `SELECT f.behaviour_id, f.record_id, f.change_id, f.project_id, b.struct_id, b.flow_id, b.created_by, b.enabled, s.name
+	err = tx.QueryRowContext(ctx, `SELECT f.behaviour_id, f.record_id, f.change_id, f.by_hand, f.project_id, b.struct_id, b.flow_id, b.created_by, b.enabled, s.name
 		FROM behaviour_firings f JOIN behaviours b ON b.id = f.behaviour_id JOIN flows s ON s.id = b.struct_id
 		WHERE f.id = ? AND f.status = ? FOR UPDATE OF f`, id, firingPending).
-		Scan(&behaviourID, &record, &change, &project, &structID, &flow, &by, &enabled, &structName)
+		Scan(&behaviourID, &record, &change, &byHand, &project, &structID, &flow, &by, &enabled, &structName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -551,9 +624,19 @@ func startFiring(ctx context.Context, db *sql.DB, eng *engine, signIn bool, id i
 	if why != "" {
 		return skip(why)
 	}
+	// One a person asked for brings the other system the record as it
+	// stands now, its latest change, which it names from now on, so the
+	// record's history lists it there.
 	var content, state string
-	err = tx.QueryRowContext(ctx, "SELECT content, state FROM record_changes WHERE id = ? AND record_id = ?", change, record).Scan(&content, &state)
-	if errors.Is(err, sql.ErrNoRows) {
+	if byHand {
+		err = tx.QueryRowContext(ctx, "SELECT id, content, state FROM record_changes WHERE record_id = ? ORDER BY id DESC LIMIT 1", record).Scan(&change, &content, &state)
+	} else {
+		err = tx.QueryRowContext(ctx, "SELECT content, state FROM record_changes WHERE id = ? AND record_id = ?", change, record).Scan(&content, &state)
+	}
+	switch {
+	case errors.Is(err, sql.ErrNoRows) && byHand:
+		return skip("the record has no history to give it")
+	case errors.Is(err, sql.ErrNoRows):
 		return skip("the change that fired it was undone")
 	}
 	if err != nil {
@@ -613,7 +696,7 @@ func startFiring(ctx context.Context, db *sql.DB, eng *engine, signIn bool, id i
 			given.state = st.ID
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE behaviour_firings SET status = ?, run_id = ? WHERE id = ?", firingStarted, nr.id, id); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE behaviour_firings SET status = ?, run_id = ?, change_id = ? WHERE id = ?", firingStarted, nr.id, change, id); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -628,12 +711,13 @@ func startFiring(ctx context.Context, db *sql.DB, eng *engine, signIn bool, id i
 // f, a firing, and its arguments.
 func loadFirings(ctx context.Context, db *sql.DB, u *user, where string, args ...any) ([]behaviourFiring, error) {
 	var out []behaviourFiring
-	err := scanAll(ctx, db, `SELECT f.id, f.behaviour_id, b.flow_id, fl.name, f.record_id, f.change_id, f.status, f.reason, f.run_id, COALESCE(r.status, ''), f.created_at
+	err := scanAll(ctx, db, `SELECT f.id, f.behaviour_id, b.flow_id, fl.name, f.record_id, f.change_id, f.by_hand, `+userLabelColumn("f.fired_by")+`,
+			f.status, f.reason, f.run_id, COALESCE(r.status, ''), f.created_at
 		FROM behaviour_firings f JOIN behaviours b ON b.id = f.behaviour_id JOIN flows fl ON fl.id = b.flow_id LEFT JOIN runs r ON r.id = f.run_id
 		WHERE `+where, func(rows *sql.Rows) error {
 		var x behaviourFiring
 		var flow int64
-		if err := rows.Scan(&x.ID, &x.Behaviour, &flow, &x.FlowName, &x.Record, &x.Change, &x.Status, &x.Reason, &x.Run, &x.RunStatus, &x.At); err != nil {
+		if err := rows.Scan(&x.ID, &x.Behaviour, &flow, &x.FlowName, &x.Record, &x.Change, &x.ByHand, &x.FiredBy, &x.Status, &x.Reason, &x.Run, &x.RunStatus, &x.At); err != nil {
 			return err
 		}
 		x.Flow = &flow
@@ -1092,6 +1176,87 @@ func registerBehaviourRoutes(mux *http.ServeMux, db *sql.DB, signIn bool) {
 		}
 		auditChange(r, "behaviour.remove", "behaviour %d of struct %d", b, id)
 		w.WriteHeader(http.StatusNoContent)
+	})
+
+	// Runs behaviours of the struct on records of it a person ticked on the
+	// Records page, {"ids": [3, 4], "behaviours": [1]}, every behaviour
+	// turned on when it names none, whatever fires them, each run given the
+	// record as it stands as it starts, to bring the other system up to
+	// date. Only a behaviour turned on that could run now is taken. Its runs
+	// are its own, as a hand edit firing it would start them; see
+	// fireByHand. Says how many records they were noted on, as runs start
+	// once the sweep comes to them.
+	mux.HandleFunc("POST /api/structs/{id}/records/behaviours", func(w http.ResponseWriter, r *http.Request) {
+		id, store, msg, ok := behaviourStruct(w, r, db)
+		if !ok {
+			return
+		}
+		if msg != "" {
+			http.Error(w, msg, http.StatusBadRequest)
+			return
+		}
+		var body struct {
+			IDs        []int64 `json:"ids"`
+			Behaviours []int64 `json:"behaviours"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+			http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(body.IDs) == 0 {
+			http.Error(w, "name the records to run the behaviours on", http.StatusBadRequest)
+			return
+		}
+		ctx := r.Context()
+		bs, err := loadBehaviours(ctx, db, requestUser(r), signIn, id)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		var picked []int64
+		for _, b := range bs {
+			if len(body.Behaviours) == 0 && b.Enabled || slices.Contains(body.Behaviours, b.ID) {
+				picked = append(picked, b.ID)
+			}
+		}
+		for _, n := range body.Behaviours {
+			if !slices.Contains(picked, n) {
+				http.Error(w, "no such behaviour", http.StatusNotFound)
+				return
+			}
+		}
+		if len(picked) == 0 {
+			http.Error(w, "the struct has no behaviour turned on", http.StatusBadRequest)
+			return
+		}
+		for _, b := range bs {
+			if !slices.Contains(picked, b.ID) {
+				continue
+			}
+			label := quote(b.FlowName)
+			if b.Hidden {
+				label = "a flow you don't see"
+			}
+			switch {
+			case !b.Enabled:
+				http.Error(w, fmt.Sprintf("the behaviour running %s is off: turn it on first", label), http.StatusBadRequest)
+				return
+			case b.Problem != "":
+				http.Error(w, fmt.Sprintf("the behaviour running %s can't run: %s", label, b.Problem), http.StatusBadRequest)
+				return
+			}
+		}
+		if n := len(body.IDs) * len(picked); n > maxHandFirings {
+			http.Error(w, fmt.Sprintf("that would start %d runs; start at most %d at once, ticking fewer records or behaviours", n, maxHandFirings), http.StatusBadRequest)
+			return
+		}
+		records, err := fireByHand(ctx, db, store, body.IDs, picked, requestUserID(r))
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		auditChange(r, "behaviour.fire", "behaviours %v of struct %d run by hand on %d records", picked, id, records)
+		writeJSON(w, http.StatusOK, map[string]int{"records": records, "runs": records * len(picked)})
 	})
 }
 

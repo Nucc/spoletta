@@ -966,7 +966,8 @@ export function getRecordChanges(struct: number, record: number): Promise<Record
   return request(`/api/structs/${struct}/records/${record}/changes`)
 }
 
-// A firing of a struct's behaviour by a change of one of its records:
+// A firing of a struct's behaviour by a change of one of its records, or
+// by a person running it on the record from the Records page (byHand):
 // waiting for the record to settle and earlier firings on it to end,
 // started as a run, or skipped, saying why; see behaviours.go.
 export type BehaviourFiring = {
@@ -977,6 +978,9 @@ export type BehaviourFiring = {
   flowName: string
   record: number
   change: number
+  // Whether a person ran it by hand, and who, absent without sign-in.
+  byHand: boolean
+  firedBy?: string
   status: 'pending' | 'started' | 'skipped'
   reason?: string
   run: number | null
@@ -1030,6 +1034,13 @@ export function updateBehaviour(struct: number, id: number, fields: BehaviourFie
 
 export function deleteBehaviour(struct: number, id: number): Promise<void> {
   return request(`/api/structs/${struct}/behaviours/${id}`, { method: 'DELETE' })
+}
+
+// Runs the behaviours on the records, whatever fires them, each run given
+// its record as it stands as it starts: the records they were noted on, and
+// the runs that start once each record's earlier firings are through.
+export function runBehaviours(struct: number, ids: number[], behaviours: number[]): Promise<{ records: number; runs: number }> {
+  return request(`/api/structs/${struct}/records/behaviours`, { method: 'POST', body: JSON.stringify({ ids, behaviours }) })
 }
 
 // A task board: shared structs' records in columns, each column a struct
@@ -1943,6 +1954,9 @@ export type FlowRun = {
   // record it was started on, null once the behaviour is removed.
   behaviour: string | null
   behaviourRecord: number | null
+  // Who ran the behaviour by hand on the record from the Records page,
+  // empty without sign-in; null when a change of the record fired it.
+  behaviourByHand: string | null
   // For a trial: the process a person tried in it, which alone ran; see
   // TrialDialog.
   trialOf: number | null

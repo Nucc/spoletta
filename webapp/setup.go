@@ -180,19 +180,22 @@ type setupProcess struct {
 	Harness    string   `yaml:"harness,omitempty"` // claude for Claude Code; pi when absent
 	MCPServers []string `yaml:"mcpServers,omitempty"`
 	// The tools it keeps to of its MCP servers, by server name.
-	MCPTools     map[string][]string `yaml:"mcpTools,omitempty"`
-	Skills       []string            `yaml:"skills,omitempty"`
-	Credentials  []string            `yaml:"credentials,omitempty"`
-	Repositories *[]string           `yaml:"repositories,omitempty"`
-	Connector    *setupConnector     `yaml:"connector,omitempty"`
-	Rounds       *int                `yaml:"rounds,omitempty"`
-	Loops        *int                `yaml:"loops,omitempty"`
-	Timeout      *int                `yaml:"timeout,omitempty"`
-	Retries      *int                `yaml:"retries,omitempty"`
-	Quorum       *int                `yaml:"quorum,omitempty"`
-	DescribeFlow bool                `yaml:"describeFlow,omitempty"`
-	RemindAfter  *int                `yaml:"remindAfter,omitempty"`
-	WaitAtMost   *int                `yaml:"waitAtMost,omitempty"`
+	MCPTools    map[string][]string `yaml:"mcpTools,omitempty"`
+	Skills      []string            `yaml:"skills,omitempty"`
+	Credentials []string            `yaml:"credentials,omitempty"`
+	// The shared structs whose records an agent looks up as it works, by
+	// name; see records_lookup.go.
+	Lookup       []string        `yaml:"lookup,omitempty"`
+	Repositories *[]string       `yaml:"repositories,omitempty"`
+	Connector    *setupConnector `yaml:"connector,omitempty"`
+	Rounds       *int            `yaml:"rounds,omitempty"`
+	Loops        *int            `yaml:"loops,omitempty"`
+	Timeout      *int            `yaml:"timeout,omitempty"`
+	Retries      *int            `yaml:"retries,omitempty"`
+	Quorum       *int            `yaml:"quorum,omitempty"`
+	DescribeFlow bool            `yaml:"describeFlow,omitempty"`
+	RemindAfter  *int            `yaml:"remindAfter,omitempty"`
+	WaitAtMost   *int            `yaml:"waitAtMost,omitempty"`
 	// The seconds a review waits before the roles escalateTo names may
 	// decide it too; see notify.go.
 	EscalateAfter *int        `yaml:"escalateAfter,omitempty"`

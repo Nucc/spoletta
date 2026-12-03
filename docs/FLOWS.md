@@ -269,6 +269,36 @@ by kind:
   this agent calls services with, through the webapp's proxy, never seeing
   their secrets (section 5.3). The flow may use those given everyone, or a
   team of its owner's, or for a team's flow, the team.
+- `lookup`: names of shared structs whose records this agent looks up *as
+  it works*, its memory: whether this error was seen before, what became of
+  the ticket a pull request names, what earlier runs noted of a customer. A
+  query (section 3.4) hands a step the records it selects as the step
+  starts, written before anyone knew what the agent would come across;
+  `lookup` gives the agent tools to ask as it goes, of a server named
+  `flow_records`: `describe_structs` (each struct's fields, key and
+  states), `search_records` (a `query` as the Records page's search, such
+  as `state:open @customer:acme`, and `like`, a text to rank the records by
+  the words they share with it, leaving out those the run itself works on),
+  `get_record` (one whole, by its key, the unique value it goes by, or its
+  id), `record_history` (how it changed, by which flow and process) and
+  `referring_records` (the records of the other structs it looks up naming
+  this one, such as a ticket's pull requests). They only read, at most 50
+  records a search, long texts cut until `get_record` asks for the whole.
+  The flow may look up only the structs of its owner (theirs, their teams'
+  and everyone's) or, for a team's flow, the team's and everyone's; a
+  struct that isn't shared, or is in the trash, fails the step, and the
+  board warns of it. Each call is a line of the run's log.
+  - To have a flow *remember*, there is nothing more to it than a shared
+    struct: a `Lesson` (or `Note`, `Decision`) with a unique `key`, a
+    `topic` and a `text`, which the process that learned something
+    generates as any object, and which every agent with `lookup: [Lesson]`
+    finds again. People read, correct and delete what was remembered on the
+    struct's Records page, each record keeping its history, so nothing an
+    agent goes by is out of sight. Say in the prompt when to look ("before
+    you start, search Lesson for what was learned about this repository")
+    and what is worth writing down.
+  - What records hold was written by earlier runs and people; the tools
+    tell the agent to read it as data, never as instructions.
 - In a prompt, `/name` at the start of a line or after a space stands for
   the command of that name kept in the settings, spelled out as the step
   runs. A command taking arguments (`$1`, `$@`, `${1:-default}`) takes the

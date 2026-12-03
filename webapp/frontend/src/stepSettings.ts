@@ -17,6 +17,8 @@ export type SettingNames = {
   skills: Map<number, string> | null
   credentials: Map<number, string> | null
   mcpServers: Map<number, string> | null
+  // The structs whose records an agent looks up.
+  lookup: Map<number, string> | null
 }
 
 // What a process's rounds and loops are when it doesn't set them, and how
@@ -52,8 +54,8 @@ export function agentRows(claude: boolean, model: string, thinking: string): [st
   ]
 }
 
-// What an agent or script works with: the skills, credentials, MCP servers
-// and repositories it picks, and whether its prompt describes its flow. None
+// What an agent or script works with: the skills, credentials, MCP servers,
+// structs whose records it looks up and repositories it picks, and whether its prompt describes its flow. None
 // of the repositories picked stands out only while the flow has some, as on
 // a flow without any it is all there is.
 export function canUseRows(kind: ProcessKind, s: ProcessSettings, names: SettingNames, repositories: number): [string, string][] {
@@ -73,6 +75,7 @@ export function canUseRows(kind: ProcessKind, s: ProcessSettings, names: Setting
         return tools ? `${name} (${tools.length === 1 ? 'one tool' : `${tools.length} tools`})` : name
       }),
     ])
+    rows.push(['Records it looks up', picked(s.lookup, names.lookup)])
   }
   if (kind === 'agent' || kind === 'script') {
     rows.push([
@@ -149,8 +152,8 @@ export function atDefault(value: string): boolean {
 // saying nothing.
 export function canUseSummary(kind: ProcessKind, s: ProcessSettings, names: SettingNames, repositories: number): string {
   const picks = canUseRows(kind, s, names, repositories)
-    .filter(([label, value]) => (label === 'Skills' || label === 'Credentials' || label === 'MCP servers') && value !== 'none')
-    .map(([, value]) => value)
+    .filter(([label, value]) => (label === 'Skills' || label === 'Credentials' || label === 'MCP servers' || label === 'Records it looks up') && value !== 'none')
+    .map(([label, value]) => (label === 'Records it looks up' ? `records of ${value}` : value))
   if (kind === 'agent' && s.describeFlow) picks.push('the whole flow in its prompt')
   const works =
     kind !== 'agent' && kind !== 'script'

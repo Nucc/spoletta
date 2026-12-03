@@ -245,6 +245,7 @@ check(
       [2, 'github'],
       [3, 'sentry'],
     ]),
+    lookup: new Map([[7, 'Lesson']]),
   }
   const defaults = { rounds: 3, loops: 5, repositories: 0 }
   check(
@@ -254,6 +255,7 @@ check(
       ['Skills', 'Review code'],
       ['Credentials', 'Jira, one not shown here'],
       ['MCP servers', 'github (one tool), sentry'],
+      ['Records it looks up', 'none'],
       ['Repositories', 'none'],
       ['Whole flow in its prompt', 'no'],
       ['Rounds', '3 (default)'],
@@ -265,7 +267,7 @@ check(
   )
   check(
     "a script's, while the names load",
-    settingsRows('script', { credentials: [4], timeout: 5400, retries: 2, quorum: 1 }, { skills: null, credentials: null, mcpServers: null }, defaults),
+    settingsRows('script', { credentials: [4], timeout: 5400, retries: 2, quorum: 1 }, { skills: null, credentials: null, mcpServers: null, lookup: null }, defaults),
     [
       ['Credentials', '1 picked'],
       ['Repositories', "all of the flow's"],

@@ -134,6 +134,7 @@ func main() {
 	registerSharedRoutes(mux, db)
 	registerRecordEditRoutes(mux, db)
 	registerRecordChangeRoutes(mux, db)
+	registerRecordLookupRoutes(mux, db)
 	registerTaskBoardRoutes(mux, db)
 	registerTaskBoardPlayRoutes(mux, db)
 	registerObjectRoutes(mux, db)

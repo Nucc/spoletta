@@ -71,6 +71,9 @@ type problemFacts struct {
 	// gone.
 	skills      map[int64]pickFacts
 	credentials map[int64]pickFacts
+	// The structs processes look records up of, by id; see
+	// records_lookup.go.
+	lookup map[int64]lookupFacts
 	// The roles someone holds, by roleKey.
 	roles map[string]bool
 	// The model a process without one of its own uses, and whether that is
@@ -103,6 +106,13 @@ type serverFacts struct {
 type pickFacts struct {
 	name           string
 	usable, secret bool
+}
+
+// A struct a process looks records up of: whether it is in the trash, the
+// flow may use it, and its object is shared, so it keeps records.
+type lookupFacts struct {
+	name                    string
+	trashed, usable, shared bool
 }
 
 // The board's problems, errors first, each kind in the order of the board.
@@ -658,6 +668,19 @@ func (c *problemCheck) agent(p process) {
 			c.onProcess(problemWarning, "skill", p, "The skill %s isn't one this flow may use, so %s fails once it runs: share it with the flow's owner, or pick another.", skill.name, quote(p.Name))
 		}
 	}
+	for _, id := range p.Settings.Lookup {
+		st, ok := c.f.lookup[id]
+		switch {
+		case !ok:
+			c.onProcess(problemWarning, "lookup", p, "A struct %s looks records up of was deleted, so it fails once it runs: pick them again in its panel.", quote(p.Name))
+		case st.trashed:
+			c.onProcess(problemWarning, "lookup", p, "The struct %s, whose records %s looks up, is in the trash, so it fails once it runs: restore it, or pick another.", st.name, quote(p.Name))
+		case !st.usable:
+			c.onProcess(problemWarning, "lookup", p, "The struct %s isn't one this flow may look records up of, so %s fails once it runs: share it with the flow's owner, or pick another.", st.name, quote(p.Name))
+		case !st.shared:
+			c.onProcess(problemWarning, "lookup", p, "The struct %s keeps no records to look up, as its object isn't shared, so %s fails once it runs: share its object, or pick another.", st.name, quote(p.Name))
+		}
+	}
 }
 
 // An agent running with Claude Code needs a worker that has it, and a model
@@ -958,7 +981,7 @@ func problemErrors(ps []problem) []problem {
 // board_projects.go), and the roles are the project's.
 func loadProblemFacts(ctx context.Context, db *sql.DB, r *http.Request, workerURL string, flow int64, withModel bool, boards ...snapshot) (problemFacts, error) {
 	f := problemFacts{signIn: requestUser(r) != nil, servers: map[int64]serverFacts{}, flows: map[int64]bool{}, trashed: map[int64]bool{}, skills: map[int64]pickFacts{},
-		credentials: map[int64]pickFacts{}, roles: map[string]bool{}, sources: map[int64]bool{}, behaviours: map[int64]string{}}
+		credentials: map[int64]pickFacts{}, lookup: map[int64]lookupFacts{}, roles: map[string]bool{}, sources: map[int64]bool{}, behaviours: map[int64]string{}}
 	// The MCP servers, models and the worker's own configuration are the
 	// flow's project's.
 	var project int64
@@ -978,7 +1001,7 @@ func loadProblemFacts(ctx context.Context, db *sql.DB, r *http.Request, workerUR
 	if err != nil {
 		return f, err
 	}
-	var flows, skills, credentials, sources []any
+	var flows, skills, credentials, sources, lookup []any
 	for _, b := range boards {
 		for _, p := range b.Processes {
 			if p.Settings.Flow != nil {
@@ -989,6 +1012,9 @@ func loadProblemFacts(ctx context.Context, db *sql.DB, r *http.Request, workerUR
 			}
 			for _, id := range p.Settings.Credentials {
 				credentials = append(credentials, id)
+			}
+			for _, id := range p.Settings.Lookup {
+				lookup = append(lookup, id)
 			}
 		}
 		for _, o := range b.Objects {
@@ -1042,6 +1068,24 @@ func loadProblemFacts(ctx context.Context, db *sql.DB, r *http.Request, workerUR
 			f.skills[id] = p
 			return err
 		}, append(append(args, kindSkill, project), skills...)...)
+		if err != nil {
+			return f, err
+		}
+	}
+	if len(lookup) > 0 {
+		cond, args, err := flowStructs(ctx, db, flow)
+		if err != nil {
+			return f, err
+		}
+		err = scanAll(ctx, db, "SELECT f.id, f.name, f.deleted_at IS NOT NULL, "+cond+`, EXISTS (SELECT 1 FROM objects o
+				WHERE o.flow_id = f.id AND o.parent_id IS NULL AND o.owner_id IS NULL AND o.store_id = o.id)
+			FROM flows f WHERE f.is_struct AND f.project_id = ? AND f.id IN `+placeholders(len(lookup)), func(rows *sql.Rows) error {
+			var id int64
+			var s lookupFacts
+			err := rows.Scan(&id, &s.name, &s.trashed, &s.usable, &s.shared)
+			f.lookup[id] = s
+			return err
+		}, append(append(args, project), lookup...)...)
 		if err != nil {
 			return f, err
 		}

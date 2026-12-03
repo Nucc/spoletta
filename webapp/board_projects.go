@@ -14,7 +14,8 @@ package main
 // Nor does anything on a board refer to another project: a subflow
 // process's procedure, a copy's source and store, the object an object
 // specializes, a reference attribute's struct, what a note points at, and
-// the MCP servers, skills, credentials and connector a process picks. A
+// the MCP servers, skills, credentials and connector a process picks, and
+// the structs whose records it looks up. A
 // route writing one refuses it, as if it weren't there; bringing a board
 // back (versions, history, setup files, the assistant) and pasting leave it
 // out instead, as they do one that is gone. A struct's store and the struct
@@ -88,13 +89,13 @@ func objectElsewhere(ctx context.Context, db rowsQuerier, project int64, id *int
 }
 
 // What processes' settings name of another project than project: the
-// procedure a subflow process runs, the MCP servers and tools it uses, its
-// skills, credentials and connector. Says what, for a route to refuse; with
+// procedure a subflow process runs, the MCP servers and tools it uses, the
+// structs whose records it looks up, its skills, credentials and connector. Says what, for a route to refuse; with
 // drop, it is left out of them instead, a connector keeping its operation
 // and arguments for one picked anew, as restoring and pasting do. A query a
 // kind, however many processes.
 func settingsElsewhere(ctx context.Context, db rowsQuerier, project int64, drop bool, ss ...*processSettings) (string, error) {
-	var flows, servers, skills, credentials []int64
+	var flows, structs, servers, skills, credentials []int64
 	for _, s := range ss {
 		if s.Flow != nil {
 			flows = append(flows, *s.Flow)
@@ -106,6 +107,7 @@ func settingsElsewhere(ctx context.Context, db rowsQuerier, project int64, drop 
 		if s.Connector != nil && s.Connector.Server != 0 {
 			servers = append(servers, s.Connector.Server)
 		}
+		structs = append(structs, s.Lookup...)
 		skills = append(skills, s.Skills...)
 		credentials = append(credentials, s.Credentials...)
 	}
@@ -115,11 +117,16 @@ func settingsElsewhere(ctx context.Context, db rowsQuerier, project int64, drop 
 		ids         []int64
 	}{
 		{"flows", "procedure", flows},
+		{"structs", "struct", structs},
 		{"mcp_servers", "MCP server", servers},
 		{"skills", "skill", skills},
 		{"credentials", "credential", credentials},
 	} {
-		found, err := elsewhere(ctx, db, ref.table, project, ref.ids)
+		table := ref.table
+		if table == "structs" {
+			table = "flows"
+		}
+		found, err := elsewhere(ctx, db, table, project, ref.ids)
 		if err != nil {
 			return "", err
 		}
@@ -144,6 +151,7 @@ func settingsElsewhere(ctx context.Context, db rowsQuerier, project int64, drop 
 		if s.Connector != nil && out["mcp_servers"][s.Connector.Server] {
 			s.Connector.Server = 0
 		}
+		s.Lookup = slices.DeleteFunc(s.Lookup, in("structs"))
 		s.Skills = slices.DeleteFunc(s.Skills, in("skills"))
 		s.Credentials = slices.DeleteFunc(s.Credentials, in("credentials"))
 	}

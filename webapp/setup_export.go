@@ -170,12 +170,17 @@ func exportSetup(ctx context.Context, tx *sql.Tx, project, only int64) (setupFil
 		return f, err
 	}
 	flowNames := map[int64]string{}
+	// The structs written out, which processes name to look their records up.
+	structNames := map[int64]string{}
 	for _, e := range flows {
 		flowNames[e.id] = e.name
+		if e.isStruct {
+			structNames[e.id] = e.name
+		}
 	}
 
 	for _, e := range flows {
-		x := exporter{e: e, objectFlow: objectFlow, flowNames: flowNames, mcpNames: mcpNames, skillNames: skillNames, credentialNames: credentialNames}
+		x := exporter{e: e, objectFlow: objectFlow, flowNames: flowNames, structNames: structNames, mcpNames: mcpNames, skillNames: skillNames, credentialNames: credentialNames}
 		if e.isStruct {
 			for _, o := range e.s.Objects {
 				if o.Owner == nil && o.Parent == nil {
@@ -212,6 +217,12 @@ func referredFrom(e *exportedFlow, byID map[int64]*exportedFlow, objectFlow map[
 		for _, p := range e.s.Processes {
 			if p.Settings.Flow != nil {
 				visit(byID[*p.Settings.Flow])
+			}
+			// The structs whose records it looks up; see records_lookup.go.
+			for _, l := range p.Settings.Lookup {
+				if st := byID[l]; st != nil && st.isStruct {
+					visit(st)
+				}
 			}
 		}
 		for _, o := range e.s.Objects {
@@ -288,6 +299,7 @@ type exporter struct {
 	e               *exportedFlow
 	objectFlow      map[int64]*exportedFlow
 	flowNames       map[int64]string
+	structNames     map[int64]string
 	mcpNames        map[int64]string
 	skillNames      map[int64]string
 	credentialNames map[int64]string
@@ -402,6 +414,11 @@ func (x exporter) process(p process) setupProcess {
 	for _, c := range st.Credentials {
 		if n, ok := x.credentialNames[c]; ok {
 			sp.Credentials = append(sp.Credentials, n)
+		}
+	}
+	for _, l := range st.Lookup {
+		if n, ok := x.structNames[l]; ok {
+			sp.Lookup = append(sp.Lookup, n)
 		}
 	}
 	if c := st.Connector; c != nil {

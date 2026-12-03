@@ -53,6 +53,9 @@ type processSettings struct {
 	// The credentials an agent or script process calls services with, by
 	// id; see credentials.go.
 	Credentials []int64 `json:"credentials,omitempty"`
+	// The shared structs whose records an agent process looks up as it
+	// works, by the struct's id; see records_lookup.go.
+	Lookup []int64 `json:"lookup,omitempty"`
 	// The operation a connector process carries out; see connectors.go.
 	Connector *connectorSettings `json:"connector,omitempty"`
 	// The flow's repositories an agent or script process works on, by name;
@@ -171,6 +174,9 @@ func (s processSettings) problem() string {
 	}
 	if len(s.Credentials) > maxProcessCredentials {
 		return fmt.Sprintf("a process picks at most %d credentials", maxProcessCredentials)
+	}
+	if len(s.Lookup) > maxLookupStructs {
+		return fmt.Sprintf("a process looks up the records of at most %d structs", maxLookupStructs)
 	}
 	for _, tools := range s.MCPTools {
 		if len(tools) > maxConnectorArgs*10 {

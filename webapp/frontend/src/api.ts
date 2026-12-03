@@ -30,6 +30,9 @@ export type ProcessSettings = {
   // The credentials an agent or script process calls services with, by
   // id; none when absent.
   credentials?: number[]
+  // The shared structs whose records an agent process looks up as it
+  // works, by the struct's id; none when absent.
+  lookup?: number[]
   connector?: ConnectorSettings
   // The flow's repositories an agent or script process works on, by name;
   // all of them when absent, none when empty.
@@ -3560,6 +3563,14 @@ export function listCredentials(): Promise<Credential[]> {
 // The credentials the flow may use, as its owner may.
 export function listFlowCredentials(flow: number): Promise<CredentialChoice[]> {
   return request(`/api/credentials?flow=${flow}`)
+}
+
+// A shared struct whose records a flow's agents may look up as they work.
+export type LookupStruct = { id: number; name: string }
+
+// The shared structs the flow may look records up of, as its owner may.
+export function listLookupStructs(flow: number): Promise<LookupStruct[]> {
+  return request(`/api/flows/${flow}/lookup-structs`)
 }
 
 export function createCredential(fields: CredentialFields): Promise<Credential[]> {

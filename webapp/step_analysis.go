@@ -613,7 +613,7 @@ type analyzedStep struct {
 	moreLogs  int
 	// What the process may use: MCP servers with the tools picked, skills
 	// and credentials, by name.
-	servers, skills, credentials []string
+	servers, skills, credentials, lookup []string
 }
 
 // A person's follow-up of the step, carried on in its session.
@@ -871,7 +871,7 @@ func (as *analyzedStep) loadUses(ctx context.Context, db *sql.DB, project int64)
 		table string
 		ids   []int64
 		out   *[]string
-	}{{"skills", s.Skills, &as.skills}, {"credentials", s.Credentials, &as.credentials}} {
+	}{{"skills", s.Skills, &as.skills}, {"credentials", s.Credentials, &as.credentials}, {"flows", s.Lookup, &as.lookup}} {
 		found, err := names(list.table, list.ids)
 		if err != nil {
 			return err
@@ -1305,6 +1305,9 @@ func renderSettings(as analyzedStep) string {
 	}
 	if len(as.credentials) > 0 {
 		fmt.Fprintf(&b, "Credentials: %s\n", strings.Join(as.credentials, ", "))
+	}
+	if len(as.lookup) > 0 {
+		fmt.Fprintf(&b, "Looks up the records of (through the tools of %s): %s\n", recordsServerName, strings.Join(as.lookup, ", "))
 	}
 	if rs := p.Settings.Repositories; rs != nil {
 		if len(*rs) == 0 {

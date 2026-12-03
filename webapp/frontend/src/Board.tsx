@@ -159,6 +159,8 @@ import {
   listMCPServers,
   listSkills,
   listFlowCredentials,
+  listLookupStructs,
+  type LookupStruct,
   listBoards,
   listObjects,
   listProcesses,
@@ -539,11 +541,13 @@ export default function Board({
   const [commands, setCommands] = useState<Skill[] | null>(null)
   // The credentials the flow's agents and scripts may use; see Credentials.tsx.
   const [credentials, setCredentials] = useState<CredentialChoice[] | null>(null)
+  // The shared structs whose records the flow's agents may look up; see Lookup.tsx.
+  const [lookupStructs, setLookupStructs] = useState<LookupStruct[] | null>(null)
   // Their names by id, which a run's steps name what their settings picked by.
   const settingNames = useMemo<SettingNames>(() => {
     const byId = (list: { id: number; name: string }[] | null) => (list === null ? null : new Map(list.map((x) => [x.id, x.name])))
-    return { skills: byId(skills), credentials: byId(credentials), mcpServers: byId(mcpServers) }
-  }, [skills, credentials, mcpServers])
+    return { skills: byId(skills), credentials: byId(credentials), mcpServers: byId(mcpServers), lookup: byId(lookupStructs) }
+  }, [skills, credentials, mcpServers, lookupStructs])
   const [mcpOpen, setMCPOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [oplOpen, setOPLOpen] = useState(false)
@@ -989,11 +993,13 @@ export default function Board({
   reload.current = loadBoard
 
   const refreshMCPServers = useCallback(() => listMCPServers().then(setMCPServers).catch(report), [report])
-  // What the flow may use as its owner may: skills, commands and credentials.
+  // What the flow may use as its owner may: skills, commands, credentials
+  // and the structs whose records its agents look up.
   const refreshSkills = useCallback(() => {
     listSkills('skill', flowId).then(setSkills).catch(report)
     listSkills('command', flowId).then(setCommands).catch(report)
     listFlowCredentials(flowId).then(setCredentials).catch(report)
+    listLookupStructs(flowId).then(setLookupStructs).catch(report)
   }, [report, flowId])
 
   // A sign-in window says when it is done; coming back to this window after
@@ -4365,6 +4371,7 @@ export default function Board({
             skills={skills}
             commands={commands}
             credentials={credentials}
+            lookupStructs={lookupStructs}
             readOnly={readOnly}
             readOnlyWhy={
               onlySeeing

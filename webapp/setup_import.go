@@ -293,6 +293,9 @@ func boardUses(b *setupBoard, uses func(name string, runs bool)) {
 		if p.Runs != "" {
 			uses(p.Runs, true)
 		}
+		for _, name := range p.Lookup {
+			uses(name, false)
+		}
 		boardUses(p.Board, uses)
 	}
 	for i := range b.Objects {
@@ -1349,6 +1352,21 @@ func (b *builder) resolveProcess(bp *bproc) error {
 		}
 		if !slices.Contains(s.Credentials, id) {
 			s.Credentials = append(s.Credentials, id)
+		}
+	}
+	if len(p.Lookup) > 0 && p.Kind != kindAgent && p.Kind != "" {
+		return problemf("%s: only an agent process looks records up", at)
+	}
+	for _, name := range p.Lookup {
+		fi, err := b.importer.flow(name)
+		if err != nil {
+			return problemf("%s: lookup: %s", at, err)
+		}
+		if !fi.isStruct {
+			return problemf("%s: lookup names %s, which isn't a struct, so it keeps no records to look up", at, quote(name))
+		}
+		if !slices.Contains(s.Lookup, fi.id) {
+			s.Lookup = append(s.Lookup, fi.id)
 		}
 	}
 	for m, tools := range p.MCPTools {

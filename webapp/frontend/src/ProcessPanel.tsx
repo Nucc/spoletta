@@ -12,6 +12,7 @@ import {
   listObjects,
   updateProcess,
   type CredentialChoice,
+  type LookupStruct,
   type Entries,
   type EntryValue,
   type Flow,
@@ -33,6 +34,7 @@ import { fieldsOf, holdsFile, shapeOf, type Field } from './structure'
 import { MCPServerPicker } from './MCPSettings'
 import { PromptEditor, SkillPicker } from './Skills'
 import { CredentialPicker } from './Credentials'
+import { LookupPicker } from './Lookup'
 import { ConnectorFields } from './ConnectorFields'
 import { Hint, useHelp } from './Hints'
 import { RepositoryPicker } from './FlowSettings'
@@ -125,6 +127,7 @@ export default function ProcessPanel({
   skills,
   commands,
   credentials,
+  lookupStructs,
   readOnly = false,
   readOnlyWhy,
   run,
@@ -165,6 +168,9 @@ export default function ProcessPanel({
   // The credentials its agent or script may call services with, those its
   // flow may use, or null while they load.
   credentials: CredentialChoice[] | null
+  // The shared structs whose records its agent may look up as it works,
+  // those its flow may use, or null while they load.
+  lookupStructs: LookupStruct[] | null
   // Shows the process without letting it change, such as as a past run's version has it,
   // and says why, and how to change it, if it can be.
   readOnly?: boolean
@@ -323,8 +329,9 @@ export default function ProcessPanel({
       skills: skills && new Map(skills.map((s) => [s.id, s.name])),
       credentials: credentials && new Map(credentials.map((c) => [c.id, c.name])),
       mcpServers: mcpServers && new Map(mcpServers.map((s) => [s.id, s.name])),
+      lookup: lookupStructs && new Map(lookupStructs.map((s) => [s.id, s.name])),
     }),
-    [skills, credentials, mcpServers],
+    [skills, credentials, mcpServers, lookupStructs],
   )
   const limits = limitRows(kind, settings, { rounds: DEFAULT_ROUNDS, loops: DEFAULT_LOOPS })
   const waits = waitRows(kind, settings)
@@ -589,6 +596,13 @@ export default function ProcessPanel({
                     setSettings(({ mcpTools: _, ...rest }) => (Object.keys(tools).length > 0 ? { ...rest, mcpTools: tools } : rest))
                   }
                   onOpenSettings={onOpenMCPSettings}
+                />
+              )}
+              {kind === 'agent' && (
+                <LookupPicker
+                  structs={lookupStructs}
+                  selected={settings.lookup ?? []}
+                  onChange={(ids) => setSettings(({ lookup: _, ...rest }) => (ids.length > 0 ? { ...rest, lookup: ids } : rest))}
                 />
               )}
               {repositoryPicker}

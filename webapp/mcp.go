@@ -131,6 +131,9 @@ func (s mcpServer) problem() string {
 	if !mcpNamePattern.MatchString(s.Name) {
 		return "the name may only have letters, digits, - and _, up to 64"
 	}
+	if mcpNameKey(s.Name) == recordsServerName {
+		return recordsServerName + " is kept for the server agents look records up through."
+	}
 	if mcpNameKey(s.Name) == outputServerName {
 		return outputServerName + " is kept for the server agents hand in their output through."
 	}
@@ -221,6 +224,8 @@ type mcpConnection struct {
 type mcpReaches struct {
 	// The tools the step has of each server it reaches; null is all of them.
 	Servers map[int64]toolFilter `json:"servers"`
+	// The structs whose records it looks up, if any; see records_lookup.go.
+	Records *recordsReach `json:"records,omitempty"`
 }
 
 type mcpSignIn struct {
@@ -608,6 +613,7 @@ func registerMCPRoutes(mux *http.ServeMux, db *sql.DB, b *mcpBroker) {
 	// Streamable HTTP uses these three.
 	for _, m := range []string{"GET", "POST", "DELETE"} {
 		mux.HandleFunc(m+" /mcp/{id}", b.proxy)
+		mux.HandleFunc(m+" /mcp/records", b.serveRecords)
 	}
 }
 
@@ -1263,12 +1269,32 @@ type mcpRunServer struct {
 // saying what to do; that is msg, err is for anything else. The token is
 // for the step of the run, and ends after ttl unless revoked first.
 func (b *mcpBroker) grant(ctx context.Context, who *int64, run, step int64, uses processSettings, ttl time.Duration) (servers []mcpRunServer, token, msg string, err error) {
-	if len(uses.MCPServers) == 0 {
+	if len(uses.MCPServers) == 0 && len(uses.Lookup) == 0 {
 		return nil, "", "", nil
 	}
 	project, err := runProject(ctx, b.db, run)
 	if err != nil {
 		return nil, "", "", err
+	}
+	// The structs whose records it looks up, its flow's to use.
+	reaches := mcpReaches{}
+	if len(uses.Lookup) > 0 {
+		var flow int64
+		if err := b.db.QueryRowContext(ctx, "SELECT flow_id FROM runs WHERE id = ?", run).Scan(&flow); err != nil {
+			return nil, "", "", err
+		}
+		structs, msg, err := stepStructs(ctx, b.db, flow, uses.Lookup)
+		if err != nil {
+			return nil, "", "", err
+		}
+		if msg != "" {
+			return nil, "", sentence(msg), nil
+		}
+		reaches.Records = &recordsReach{Flow: flow}
+		for _, s := range structs {
+			reaches.Records.Structs = append(reaches.Records.Structs, s.flow)
+		}
+		servers = append(servers, b.recordsServer(structs))
 	}
 	var user int64
 	if who != nil {
@@ -1313,8 +1339,9 @@ func (b *mcpBroker) grant(ctx context.Context, who *int64, run, step int64, uses
 	if ttl <= 0 {
 		ttl = llmDefaultTTL
 	}
+	reaches.Servers = allowed
 	token = randomToken()
-	if err := b.grants.put(ctx, grantMCP, token, proxyGrant{project: project, user: who, run: run, step: step}, mcpReaches{Servers: allowed}, ttl+llmGrantMargin); err != nil {
+	if err := b.grants.put(ctx, grantMCP, token, proxyGrant{project: project, user: who, run: run, step: step}, reaches, ttl+llmGrantMargin); err != nil {
 		return nil, "", "", err
 	}
 	return servers, token, "", nil

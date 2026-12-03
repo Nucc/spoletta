@@ -261,7 +261,7 @@ func takeRecords(ctx context.Context, tx *sql.Tx, flow int64, nr *pendingRun) er
 			picking = append(picking, o)
 		}
 	}
-	follows := slices.ContainsFunc(nr.board.Objects, followsRecord)
+	follows := slices.ContainsFunc(nr.board.Objects, func(o snapshotObject) bool { return followsAtStart(o, nr.board.Objects) })
 	if len(picking) == 0 && !follows {
 		return nil
 	}

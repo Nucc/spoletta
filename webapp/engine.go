@@ -806,7 +806,7 @@ func newWalk(ctx context.Context, e *engine, run int64, lr *liveRun, fr *flowRun
 	// An object picking a record holds the one its run took from the start.
 	if board == nil {
 		for _, o := range s.Objects {
-			if holdsRecord(o) {
+			if holdsRecord(o, s.Objects) {
 				w.picked[o.ID] = true
 				w.generated[o.ID] = true
 			}
@@ -1189,6 +1189,18 @@ func (w *walk) runProcessWith(id int64, p *pass, trigger int64, extra []runInput
 			return
 		}
 		given = append(given, records...)
+	}
+	// What relates to what it takes through a reference goes with it; see
+	// references.go.
+	if w.kinds[id] != kindFlow && w.kinds[id] != kindSubflow {
+		related, err := w.related(id, given)
+		if err != nil {
+			runLog(w.e.db, w.run, 0, logError, "what relates to the objects process %d takes couldn't be read: %v", id, err)
+			w.note(id, stepError, "What relates to the objects it takes couldn't be read.")
+			w.fail()
+			return
+		}
+		given = append(given, related...)
 	}
 
 	if human {

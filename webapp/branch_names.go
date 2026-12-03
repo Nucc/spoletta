@@ -21,7 +21,9 @@ import (
 // run holds as it starts: what it was given (by a person, the API, a
 // webhook, a subflow process) or a record it took (picks.go, references.go);
 // {@Object} is a plain value whole. A run a person or a task board started
-// on a record holds it too, for a flow querying its struct (record_runs.go).
+// on a record holds it too, for a flow querying its struct (record_runs.go),
+// and the record it names that a copy following its reference stands for,
+// such as the ticket of the pull request it was started on.
 // Names are matched as the search's facets are, so @Pull_request.branch
 // reads Pull request's branch.
 //
@@ -329,7 +331,9 @@ func keptOrUnnamed(db *sql.DB, fr *flowRun, given map[int64]value, kept string, 
 
 // What the run holds as it starts, with the record a person started it on
 // (record_runs.go), which a flow querying its struct rather than picking a
-// record isn't given, for each copy of its struct on the top board.
+// record isn't given, for each copy of its struct on the top board, and
+// what goes with it: for each copy following a reference of one of those,
+// the one record it names (references.go).
 func withStartRecord(db *sql.DB, fr *flowRun, given map[int64]value) (map[int64]value, error) {
 	if fr.record == 0 {
 		return given, nil
@@ -345,10 +349,39 @@ func withStartRecord(db *sql.DB, fr *flowRun, given map[int64]value) (map[int64]
 	}
 	holding := map[int64]value{}
 	maps.Copy(holding, given)
+	started := map[int64]bool{}
 	for _, o := range fr.board.Objects {
 		if _, ok := holding[o.ID]; !ok && o.Store != nil && *o.Store == store && o.Parent == nil && o.Owner == nil && !o.Many {
 			holding[o.ID] = value{content: content}
+			started[o.ID] = true
 		}
+	}
+	for _, o := range fr.board.Objects {
+		if _, ok := holding[o.ID]; ok || !followsRecord(o) || !started[o.Follows.Object] {
+			continue
+		}
+		keys := refValues(content, o.Follows.Attribute)
+		if len(keys) != 1 {
+			continue
+		}
+		ctx := context.Background()
+		if project, err := objectProject(ctx, db, *o.Store); err != nil {
+			return nil, err
+		} else if project != 0 && project != fr.project {
+			continue
+		}
+		record, err := referredRecord(ctx, db, *o.Store, keys[0], false)
+		if err != nil {
+			return nil, err
+		}
+		var named string
+		if record == 0 {
+			continue
+		}
+		if err := db.QueryRowContext(ctx, "SELECT content FROM shared_records WHERE id = ?", record).Scan(&named); err != nil {
+			return nil, err
+		}
+		holding[o.ID] = value{content: named}
 	}
 	return holding, nil
 }

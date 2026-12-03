@@ -34,14 +34,27 @@ import (
 // check stops one undoing another; no pick passes it by, and a task board
 // doesn't count the run as going on it.
 //
+// The line may also lead from another shared struct's copy, one a process
+// reads however it comes by its record, such as by a query. Runs then hold
+// no ticket of their own; the line only says which objects go together.
+//
+// Related objects go together: a step taking an object gets what relates
+// to it through such a line too, as an input of its own whose role is
+// related, though its process isn't linked to it (related). Taking the Pull
+// Request, it gets the Ticket its ticket names; taking the Ticket, the Pull
+// Request naming it. Each as the run holds it, where it holds the record
+// from its start or holds the object holding the reference, else read from
+// the store: the records what the step takes names, or those naming it.
+// Only one step away along a line, and nothing the step takes already.
+//
 // The other way round, a record's dialog lists the records referring to it
 // (GET /api/structs/{id}/records/{record}/references), and its struct's
 // Records page the latest of them in a column for each struct and
 // attribute referring to it (referringColumns), read from their content,
 // so a reference written before its record was there counts once it is.
 
-// The reference an object follows: Attribute of Object's record, Object an
-// object picking a record on the same board.
+// The reference an object follows: Attribute of Object's record, Object
+// another object on the same board holding one record.
 type objectFollow struct {
 	Object    int64  `json:"object" yaml:"-"`
 	Attribute string `json:"attribute" yaml:"attribute"`
@@ -65,16 +78,35 @@ func followOf(stored []byte) (*objectFollow, error) {
 	return &f, json.Unmarshal(stored, &f)
 }
 
-// Whether a run takes a record for the object as it starts by following a
-// reference.
+// Whether the object stands for the record a reference names: a shared
+// struct's copy following one.
 func followsRecord(o snapshotObject) bool {
 	return o.Follows != nil && o.Pick == nil && o.Store != nil && o.Parent == nil && o.Owner == nil && !o.Many
 }
 
+// Whether a run takes a record for the object as it starts by following a
+// reference: of the record it picks, or of what it is given as it starts.
+// One following another shared struct's copy is held by no run, and only
+// goes with that copy to the steps taking it.
+func followsAtStart(o snapshotObject, objects []snapshotObject) bool {
+	if !followsRecord(o) {
+		return false
+	}
+	i := slices.IndexFunc(objects, func(of snapshotObject) bool { return of.ID == o.Follows.Object })
+	return i >= 0 && (picksRecord(objects[i]) || givenHolder(objects[i]))
+}
+
+// Whether the object is one a run is given as it starts that another may
+// follow a reference of: a plain object on the top board, neither a person
+// nor a list.
+func givenHolder(of snapshotObject) bool {
+	return of.Store == nil && of.Parent == nil && of.Owner == nil && !of.Human && !of.Many
+}
+
 // Whether a run holds a record for the object from its start, picked or
 // followed.
-func holdsRecord(o snapshotObject) bool {
-	return picksRecord(o) || followsRecord(o)
+func holdsRecord(o snapshotObject, objects []snapshotObject) bool {
+	return picksRecord(o) || followsAtStart(o, objects)
 }
 
 // What's wrong with an attribute referring to ref's records, if anything:
@@ -124,7 +156,8 @@ func refAttribute(ctx context.Context, db querier, object int64, name string) (i
 
 // What's wrong with the object following f, if anything: a shared struct's
 // copy on a job flow's top board follows a reference to its struct, held by
-// another object on that board picking a record.
+// another object on that board holding one record: a shared struct's copy,
+// picking it or not, or an object runs are given.
 func checkFollow(ctx context.Context, db querier, object int64, f *objectFollow) (string, error) {
 	if f == nil {
 		return "", nil
@@ -158,25 +191,25 @@ func checkFollow(ctx context.Context, db querier, object int64, f *objectFollow)
 		return "an object follows a reference another object holds", nil
 	}
 	var ofFlow int64
-	var ofTop, ofPicks, ofPlain bool
-	err = db.QueryRowContext(ctx, `SELECT flow_id, parent_id IS NULL AND owner_id IS NULL, pick IS NOT NULL, store_id,
+	var ofTop, ofMany, ofPlain bool
+	err = db.QueryRowContext(ctx, `SELECT flow_id, parent_id IS NULL AND owner_id IS NULL, many, store_id,
 		store_id IS NULL AND NOT human AND NOT many FROM objects WHERE id = ?`, f.Object).
-		Scan(&ofFlow, &ofTop, &ofPicks, &pick, &ofPlain)
+		Scan(&ofFlow, &ofTop, &ofMany, &pick, &ofPlain)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && ofFlow != flow) {
 		return "the object holding the reference isn't on the flow's board", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	// The reference is an attribute of the picked record's struct, or of
+	// The reference is an attribute of the shared record's struct, or of
 	// the object a run is given itself.
 	holder := f.Object
 	switch {
-	case ofTop && ofPicks:
+	case ofTop && pick.Valid && !ofMany:
 		holder = pick.Int64
 	case ofTop && ofPlain:
 	default:
-		return "follow a reference of an object picking the record each run works on, or of one a run is given as it starts", nil
+		return "follow a reference of another object on the top board holding one record: a shared struct's copy, or an object runs are given as they start", nil
 	}
 	_, ref, err := refAttribute(ctx, db, holder, f.Attribute)
 	if err != nil {
@@ -467,7 +500,7 @@ func noFollowed(object, source string, f *objectFollow, value string) error {
 // *nothingToTake if one names none.
 func followRecords(ctx context.Context, tx *sql.Tx, nr *pendingRun, picked map[int64]string, step int64) error {
 	for _, o := range nr.board.Objects {
-		if !followsRecord(o) {
+		if !followsAtStart(o, nr.board.Objects) {
 			continue
 		}
 		var of string
@@ -529,6 +562,224 @@ func followRecords(ctx context.Context, tx *sql.Tx, nr *pendingRun, picked map[i
 		nr.taken[o.ID] = v
 	}
 	return nil
+}
+
+// The most records a step gets of what relates to one object it takes, the
+// first named or, naming it, the latest.
+const relatedShown = 20
+
+// What relates through a reference line to the objects the process takes,
+// given, which its step gets with them, each an input whose role is
+// related: for an object holding a reference another follows, the record
+// it names; for one following a reference, the object holding it. Only on
+// a job flow's top board, where such lines are; nothing for an object given
+// already or that names, or is named by, nothing.
+func (w *walk) related(id int64, given []runInput) ([]runInput, error) {
+	if w.board != nil {
+		return nil, nil
+	}
+	w.mu.Lock()
+	byName := map[string]int64{}
+	for o, name := range w.objects {
+		byName[name] = o
+	}
+	w.mu.Unlock()
+	took := map[string]bool{}
+	for _, in := range given {
+		took[in.Name] = true
+	}
+	var out []runInput
+	add := func(in runInput, ok bool, err error) error {
+		if ok {
+			out = append(out, in)
+			took[in.Name] = true
+		}
+		return err
+	}
+	for _, in := range given {
+		x, ok := w.fr.rb.objects[byName[in.Name]]
+		if !ok || x.Parent != nil || x.Owner != nil {
+			continue
+		}
+		// What it names.
+		for _, y := range w.fr.rb.Objects {
+			if !followsRecord(y) || y.Follows.Object != x.ID || took[w.objectName(y.ID)] {
+				continue
+			}
+			if err := add(w.namedBy(x, y, in)); err != nil {
+				return nil, err
+			}
+		}
+		// What names it.
+		if followsRecord(x) {
+			if y, ok := w.fr.rb.objects[x.Follows.Object]; ok && !took[w.objectName(y.ID)] {
+				if err := add(w.naming(x, y, in)); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// The object's name on the walk's board.
+func (w *walk) objectName(o int64) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.objects[o]
+}
+
+// The object as the run holds it now, as a related input, if it does.
+func (w *walk) heldRelated(o int64) (runInput, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	v, ok := w.values[o]
+	if !ok {
+		return runInput{}, false
+	}
+	return runInput{Name: w.objects[o], State: w.stateNames[v.state], Content: v.content, Role: inputRelated}, true
+}
+
+// The records an input holds: a query's list, else the one it is.
+func recordsOf(in runInput) []string {
+	if in.Role != inputRecords {
+		return []string{stripFence(in.Content)}
+	}
+	list, err := jsonArray(in.Content)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, len(list))
+	for i, r := range list {
+		out[i] = string(r)
+	}
+	return out
+}
+
+// Whether the store is another project's than the run's, which a run
+// doesn't reach, whatever its board says.
+func (w *walk) elsewhere(store int64) (bool, error) {
+	project, err := objectProject(w.ctx, w.e.db, store)
+	return err == nil && project != 0 && project != w.fr.project, err
+}
+
+// The y records that x, taken as in, names in the attribute y follows: the
+// one the run took for y as it started, if it holds x as it started too,
+// else read from y's store by what in names, at most relatedShown. One
+// record when in is one naming one, else a list of them.
+func (w *walk) namedBy(x, y snapshotObject, in runInput) (runInput, bool, error) {
+	if in.Role != inputRecords && followsAtStart(y, w.fr.rb.Objects) {
+		if r, ok := w.heldRelated(y.ID); ok {
+			return r, true, nil
+		}
+	}
+	var keys []string
+	for _, c := range recordsOf(in) {
+		for _, k := range refValues(c, y.Follows.Attribute) {
+			if !slices.Contains(keys, k) {
+				keys = append(keys, k)
+			}
+		}
+	}
+	if len(keys) == 0 {
+		return runInput{}, false, nil
+	}
+	if other, err := w.elsewhere(*y.Store); err != nil || other {
+		return runInput{}, false, err
+	}
+	type found struct{ state, content string }
+	var records []found
+	r := runInput{Name: w.objectName(y.ID), Role: inputRelated}
+	for _, k := range keys {
+		// At least so many, as it reads no further.
+		if len(records) == relatedShown {
+			r.Matched, r.MatchedMore = relatedShown, true
+			break
+		}
+		record, err := referredRecord(w.ctx, w.e.db, *y.Store, k, false)
+		if err != nil {
+			return runInput{}, false, err
+		}
+		if record == 0 {
+			continue
+		}
+		var f found
+		if err := w.e.db.QueryRowContext(w.ctx, "SELECT state, content FROM shared_records WHERE id = ?", record).Scan(&f.state, &f.content); err != nil {
+			return runInput{}, false, err
+		}
+		records = append(records, f)
+	}
+	switch {
+	case len(records) == 0:
+		return runInput{}, false, nil
+	case in.Role != inputRecords && len(keys) == 1:
+		r.State, r.Content = records[0].state, records[0].content
+		return r, true, nil
+	}
+	list := make([]json.RawMessage, len(records))
+	for i, f := range records {
+		list[i] = json.RawMessage(f.content)
+	}
+	b, err := json.Marshal(list)
+	r.Content = string(b)
+	return r, true, err
+}
+
+// The y records naming x, taken as in, in the attribute x follows: y as
+// the run holds it, if it holds it and in is the one x it holds, else read
+// from y's store by x's unique values, the latest first, a list of at most
+// relatedShown.
+func (w *walk) naming(x, y snapshotObject, in runInput) (runInput, bool, error) {
+	if in.Role != inputRecords {
+		if r, ok := w.heldRelated(y.ID); ok {
+			return r, true, nil
+		}
+	}
+	if y.Store == nil {
+		return runInput{}, false, nil
+	}
+	var keys []string
+	for _, c := range recordsOf(in) {
+		for _, a := range w.fr.rb.uniqueAttributes(x.ID) {
+			if k := refValue(c, a.Name); k != "" && !slices.Contains(keys, k) {
+				keys = append(keys, k)
+			}
+		}
+	}
+	if len(keys) == 0 {
+		return runInput{}, false, nil
+	}
+	if other, err := w.elsewhere(*y.Store); err != nil || other {
+		return runInput{}, false, err
+	}
+	path := "$." + strconv.Quote(x.Follows.Attribute)
+	args := []any{*y.Store, w.fr.project, path}
+	for _, k := range keys {
+		args = append(args, k)
+	}
+	list, _ := json.Marshal(keys)
+	args = append(args, path, path, string(list), relatedShown+1)
+	var records []json.RawMessage
+	err := scanAll(w.ctx, w.e.db, `SELECT content FROM shared_records WHERE object_id = ? AND project_id = ? AND deleted_at IS NULL AND JSON_VALID(content)
+			AND (CAST(JSON_UNQUOTE(JSON_EXTRACT(content, ?)) AS CHAR) IN `+placeholders(len(keys))+`
+				OR (JSON_TYPE(JSON_EXTRACT(content, ?)) = 'ARRAY' AND JSON_OVERLAPS(JSON_EXTRACT(content, ?), CAST(? AS JSON))))
+		ORDER BY updated_at DESC, id DESC LIMIT ?`, func(rows *sql.Rows) error {
+		var c string
+		err := rows.Scan(&c)
+		records = append(records, json.RawMessage(c))
+		return err
+	}, args...)
+	if err != nil || len(records) == 0 {
+		return runInput{}, false, err
+	}
+	r := runInput{Name: w.objectName(y.ID), Role: inputRelated}
+	if len(records) > relatedShown {
+		records = records[:relatedShown]
+		r.Matched, r.MatchedMore = relatedShown, true
+	}
+	b, err := json.Marshal(records)
+	r.Content = string(b)
+	return r, true, err
 }
 
 // A record referring to another, as its dialog lists them.

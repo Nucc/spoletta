@@ -50,9 +50,11 @@ check('dragged the other way round, the same', drawnReference(ticket, pr), { hol
 check('two tickets make no reference', drawnReference(ticket, newTicket), null)
 check('an object refers to nothing of its own', referencesTo(pr, pr), [])
 
-// A pull request neither picked nor given holds none another can follow.
-const madePR = { ...pr, pick: null }
-check('a pull request a process makes holds none', drawnReference(madePR, ticket), null)
+// A pull request picking none holds them too: the ticket then goes with it
+// to whatever takes it, however it comes by its record.
+const queriedPR = { ...pr, pick: null }
+check('a pull request picking none holds references', drawnReference(queriedPR, ticket), { holder: 1, followed: 2, attributes: ['ticket'] })
+check('a list of pull requests holds none', drawnReference({ ...queriedPR, many: true }, ticket), null)
 
 // What a run is given, a plain object, holds one; a list or a person doesn't.
 const entered = object(4, 'Entered ticket', [attr(4, 'key', { ref: TICKET })])

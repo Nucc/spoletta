@@ -194,7 +194,7 @@ func newProblemCheck(s snapshot, f problemFacts) *problemCheck {
 	// start; see picks.go. So does the copy of a struct a behaviour's run
 	// is handed the record that changed in; see behaviours.go.
 	for _, o := range s.Objects {
-		if holdsRecord(o) && !f.module {
+		if holdsRecord(o, s.Objects) && !f.module {
 			c.generated[o.ID] = true
 		}
 	}
@@ -902,7 +902,7 @@ func (c *problemCheck) reach(inputs bool) (reached, given map[int64]bool) {
 		seeds = append(seeds, c.topStarts()...)
 		// What takes a record the run took starts with it.
 		for _, o := range c.s.Objects {
-			if holdsRecord(o) && !c.f.module {
+			if holdsRecord(o, c.s.Objects) && !c.f.module {
 				for _, t := range c.takers[o.ID] {
 					if c.procs[t].Parent == nil {
 						seeds = append(seeds, t)
@@ -1310,7 +1310,10 @@ func registerProblemRoutes(mux *http.ServeMux, db *sql.DB, workerURL string) {
 // What is wrong with the objects following a reference (see references.go):
 // one that can't follow, or follows what no picked record holds, gets no
 // record, so what takes it never runs; a process generating it without
-// taking it would write over the record blind.
+// taking it would write over the record blind. One following another
+// shared struct's copy runs hold no record of, so a process waiting for it
+// waits for one a process generates, though it goes with that copy to
+// whatever takes the copy.
 func (c *problemCheck) followed() {
 	for _, o := range c.s.Objects {
 		if o.Follows == nil {
@@ -1329,9 +1332,11 @@ func (c *problemCheck) followed() {
 		// A run follows the reference of the record it picked, or of what it
 		// is given as it starts: an object on the top board no process
 		// generates.
-		givenOne := of != nil && of.Store == nil && of.Parent == nil && of.Owner == nil && !of.Human && !of.Many
-		if of == nil || !(picksRecord(*of) || givenOne) {
-			c.onObject(problemError, "follow", o, "%s follows a reference of an object that neither picks a record nor is given to runs, so runs have none to follow: follow an object picking the record each run works on, or one runs start with.", quote(o.Name))
+		// Or of another shared struct's copy, which it only goes with.
+		givenOne := of != nil && givenHolder(*of)
+		goesWith := of != nil && of.Store != nil && of.Pick == nil && of.Parent == nil && of.Owner == nil && !of.Many
+		if of == nil || !(picksRecord(*of) || givenOne || goesWith) {
+			c.onObject(problemError, "follow", o, "%s follows a reference of an object holding no one record, so it has none to follow: follow a shared struct's copy, or an object runs start with.", quote(o.Name))
 			continue
 		}
 		if givenOne && c.generated[of.ID] {
@@ -1344,6 +1349,26 @@ func (c *problemCheck) followed() {
 		}) {
 			c.onObject(problemError, "follow", o, "%s follows %s's %s, which doesn't refer to %s's records: make it a reference to them in its struct, or follow another.",
 				quote(o.Name), quote(of.Name), quote(o.Follows.Attribute), quote(o.Name))
+			continue
+		}
+		if goesWith {
+			// A process taking it plainly waits for one another process
+			// generates; one changing what it takes generates none for
+			// itself.
+			for _, p := range c.s.Processes {
+				if !slices.ContainsFunc(c.links[p.ID], func(l snapshotLink) bool {
+					return l.Object == o.ID && l.Direction == directionInput && l.Query == nil
+				}) || c.generatedElsewhere(o.ID, p.ID) {
+					continue
+				}
+				if slices.ContainsFunc(c.links[p.ID], func(l snapshotLink) bool { return l.Object == of.ID && l.Direction == directionInput }) {
+					c.onProcess(problemWarning, "follow-wait", p, "%s waits for %s, which runs don't hold, as %s picks no record: %s goes with %s, which %s takes, so it needn't take %s.",
+						quote(p.Name), quote(o.Name), quote(of.Name), quote(o.Name), quote(of.Name), quote(p.Name), quote(o.Name))
+					continue
+				}
+				c.onProcess(problemWarning, "follow-wait", p, "%s waits for %s, which runs don't hold, as %s picks no record: %s goes with %s to whatever takes %s, so have %s take %s instead.",
+					quote(p.Name), quote(o.Name), quote(of.Name), quote(o.Name), quote(of.Name), quote(of.Name), quote(p.Name), quote(of.Name))
+			}
 			continue
 		}
 		for _, p := range c.s.Processes {
@@ -1375,7 +1400,7 @@ func (c *problemCheck) followed() {
 // flow to query its store (record_runs.go). Any other is had only once a
 // process generates it, after the branch is named.
 func (c *problemCheck) heldAtStart(o snapshotObject) bool {
-	if o.Pick != nil || o.Follows != nil {
+	if o.Pick != nil || followsAtStart(o, c.s.Objects) {
 		return true
 	}
 	if o.Store == nil {
@@ -1394,6 +1419,35 @@ func (c *problemCheck) heldAtStart(o snapshotObject) bool {
 		}
 	}
 	return false
+}
+
+// Whether a process other than the one given generates the object, as
+// generatesOutput tells.
+func (c *problemCheck) generatedElsewhere(o, except int64) bool {
+	for _, q := range c.s.Processes {
+		if q.ID == except {
+			continue
+		}
+		for _, l := range c.links[q.ID] {
+			if l.Object != o || l.Direction != directionOutput {
+				continue
+			}
+			states := c.linkStates[l.ID]
+			if generatesOutput(q.Kind, l.State != 0 || len(states) > 0, len(states) > 0, c.takes(q.ID, o)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Whether a run a person or a task board starts on a record holds the
+// object, following a reference of another shared struct's copy, as it
+// starts: that copy is held so, and the record goes with it as the branch
+// is named (withStartRecord).
+func (c *problemCheck) followedAtStart(o snapshotObject) bool {
+	i := slices.IndexFunc(c.s.Objects, func(of snapshotObject) bool { return of.ID == o.Follows.Object })
+	return i >= 0 && c.heldAtStart(c.s.Objects[i])
 }
 
 // The flow's rule naming its runs' branches after what they work on (see
@@ -1423,6 +1477,9 @@ func (c *problemCheck) branchRule() {
 				rule, quote(o.Name), quote(p.attribute))
 		case o.Many:
 			c.onObject(problemWarning, "branch", *o, "The branch %s names %s, a list, which holds no one value to name it after, so runs work on branches of their own: name an object holding one.",
+				rule, quote(o.Name))
+		case followsRecord(*o) && !followsAtStart(*o, c.s.Objects) && !c.followedAtStart(*o):
+			c.onObject(problemWarning, "branch", *o, "The branch %s names %s, which runs don't hold as they start, as it only goes with the record it follows a reference of to the steps taking that, so runs work on branches of their own: name an object runs start with instead, such as the record they pick.",
 				rule, quote(o.Name))
 		case c.generated[o.ID] && !c.heldAtStart(*o):
 			c.onObject(problemWarning, "branch", *o, "The branch %s names %s, which a process generates, but a run's branch is named from what it starts with, so runs work on branches of their own: name an object runs start with instead, such as the record they pick, or give %s to runs as they start (Run with inputs, the API, a webhook).",

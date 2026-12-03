@@ -555,7 +555,8 @@ When several flows work on the same ticket or pull request, give them a
 plain value) is a value the run holds as it starts: an object on the top
 board it is given (Run with inputs, the API, a webhook, a subflow process),
 or a record it picks, follows or was started on (Run… on a record, a task
-board). A value is made fit for a branch name: its spaces become `_` and
+board), with the record that one names a copy follows the reference of,
+such as the ticket of the pull request it was started on. A value is made fit for a branch name: its spaces become `_` and
 what git doesn't take (`:`, `?`, `~`, letters outside ASCII and such) is
 left out, so a title "Fix: the login" names `Fix_the_login`. In the flow
 settings, typing `@` suggests the values runs start with. Every run on
@@ -737,6 +738,23 @@ repositories:
           - copyOf: {flow: Ticket}
             follows: {object: Pull Request, attribute: ticket}
     ```
+  - Related objects go together: a step taking the Pull Request also gets
+    the Ticket its `ticket` names, and one taking the Ticket gets the Pull
+    Request naming it, though its process isn't linked to it, as an input
+    of its own whose role is `related` (a file in `$INPUTS` to a script,
+    as any input). Each is as the run holds it, else read from the store:
+    the ticket each pull request the step takes names (a list for a
+    query's records, or a list reference), or the pull requests naming
+    the ticket, the latest 20 as a list. Only one line away, and never
+    what the step takes already.
+  - The line may also lead from a Pull Request copy picking nothing, such
+    as one a process queries or yields: `follows: {object: Pull Request,
+    attribute: ticket}` beside `takes: [{object: Pull Request, query:
+    {state: open}}]`. Runs then hold no ticket of their own; the Ticket
+    only goes with each pull request a step takes. So a process waiting
+    for the Ticket waits for one a process yields (the board warns), and a
+    flow's `branch` can name it only in runs started on a pull request
+    (Run… on a record, a task board).
   - Records stay once the step writing them is done, whatever its run does
     later. A query claims no record, so two runs querying the same state at
     once may take the same one; pick the record instead, or don't let the

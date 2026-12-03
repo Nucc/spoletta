@@ -1587,8 +1587,11 @@ func (b *builder) resolveObject(bo *bobj) error {
 			return problemf("%s: an object picking a record follows no reference too", at)
 		case strings.TrimSpace(f.Attribute) == "":
 			return problemf("%s: name the attribute it follows", at)
-		case of == nil || of == bo || of.parent != nil || of.owner != nil || of.o.Pick == nil:
-			return problemf("%s: it follows %s, which isn't an object on the top board picking a record", at, quote(f.Object))
+		// A shared struct's copy, picking or not, or an object runs are
+		// given; whether its attribute refers here, the board's problems
+		// say, as with any follow.
+		case of == nil || of == bo || of.parent != nil || of.owner != nil || of.o.Many || of.o.Human:
+			return problemf("%s: it follows %s, which isn't an object on the top board holding one record", at, quote(f.Object))
 		}
 		so.Follows = &objectFollow{Object: of.id, Attribute: f.Attribute}
 	}

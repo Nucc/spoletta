@@ -131,6 +131,7 @@ func TestRecordsCutFrom(t *testing.T) {
 		{runInput{Role: inputRecords, Content: `[{}]`, Matched: 1, MatchedMore: true}, "1+"},
 		{runInput{Role: inputRecords, Content: `[]`}, ""},
 		{runInput{Content: `[{}]`, Matched: 5}, ""},
+		{runInput{Role: inputRelated, Content: `[{}]`, Matched: 20, MatchedMore: true}, "20+"},
 	} {
 		if got := c.in.cutFrom(); got != c.want {
 			t.Errorf("%+v: cutFrom = %q, want %q", c.in, got, c.want)
@@ -142,5 +143,10 @@ func TestRecordsCutFrom(t *testing.T) {
 	}
 	if prompt := withInputs("Check it.", []runInput{{Name: "Ticket", Role: inputRecords, Content: `[{}]`, Matched: 1}}); strings.Contains(prompt, "matched") {
 		t.Errorf("the prompt says records were cut when none were:\n%s", prompt)
+	}
+	// What goes with an input through a reference says so.
+	prompt = withInputs("Review it.", []runInput{{Name: "Pull Request", Content: `{}`}, {Name: "Ticket", State: "open", Role: inputRelated, Content: `{}`}})
+	if !strings.Contains(prompt, `<input name="Ticket" state="open" role="related">`) || !strings.Contains(prompt, "goes with another input") {
+		t.Errorf("the prompt doesn't say the Ticket goes with another input:\n%s", prompt)
 	}
 }

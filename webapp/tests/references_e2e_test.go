@@ -110,8 +110,10 @@ func TestRecordReferences(t *testing.T) {
 		}
 		return ""
 	}
-	if msg := follow(ticket.ID, map[string]any{"object": pr.ID, "attribute": "ticket"}); !strings.Contains(msg, "picking the record") {
-		t.Errorf("following a Pull Request that picks nothing = %q, want it refused", msg)
+	// A pull request picking nothing may be followed too; see
+	// TestRelatedObjectsGoTogether.
+	if msg := follow(ticket.ID, map[string]any{"object": pr.ID, "attribute": "ticket"}); msg != "" {
+		t.Errorf("following a Pull Request that picks nothing = %q, want it taken", msg)
 	}
 	a.call("PUT", fmt.Sprintf("/api/objects/%d/pick", pr.ID), map[string]any{"pick": map[string]any{"state": "open", "oldest": true}}, http.StatusNoContent, nil)
 	if msg := follow(ticket.ID, map[string]any{"object": pr.ID, "attribute": "id"}); !strings.Contains(msg, "no attribute") {
@@ -364,10 +366,20 @@ flows:
 		t.Errorf("the flow's setup leaves the follow out:\n%s", setup.Text)
 	}
 
-	// Following a reference from an object that picks nothing is refused.
-	bad := strings.Replace(file, "        pick: {state: open}\n", "", 1)
-	if status, body := setupImport(a, bad); status == http.StatusOK || !strings.Contains(string(body), "picking a record") {
-		t.Errorf("importing a follow of an object picking nothing = %d %s, want it refused", status, body)
+	// Following a reference of a pull request picking nothing imports, but
+	// Move then waits for a Ticket runs don't hold, though it comes with
+	// the pull request Move takes, which the board warns of; following a
+	// list of them is refused.
+	unpicked := strings.Replace(file, "        pick: {state: open}\n", "", 1)
+	setupImportOK(a, unpicked)
+	if ps := prbGet(a, merge).Problems; !slices.ContainsFunc(ps, func(p prbProblem) bool {
+		return p.Level == "warning" && p.Rule == "follow-wait" && strings.Contains(p.Message, `goes with "REF Pull Request", which "Move" takes, so it needn't take "REF Ticket"`)
+	}) || len(prbErrors(ps)) > 0 {
+		t.Errorf("problems %s, want a warning that Move waits for a Ticket runs don't hold, and no errors", prbDescribe(ps))
+	}
+	list := strings.Replace(file, "        pick: {state: open}\n", "        many: true\n", 1)
+	if status, body := setupImport(a, list); status == http.StatusOK || !strings.Contains(string(body), "holding one record") {
+		t.Errorf("importing a follow of a list = %d %s, want it refused", status, body)
 	}
 }
 
@@ -488,5 +500,140 @@ func TestReferringColumnsSeen(t *testing.T) {
 	usersSignIn(a, p, carl)
 	if cols := refColumns(a, tickets.ID, ""); len(cols) != 0 {
 		t.Errorf("Carl's columns of what refers to the tickets: %+v, want none, as he doesn't see Bob's Pull Requests", cols)
+	}
+}
+
+// Related objects go together: a step taking a pull request also gets the
+// ticket it names, and one taking a ticket the pull requests naming it,
+// though neither process is linked to the other object. With the pull
+// request queried, the Ticket following it picks nothing, so each step
+// gets what the records it took name, read from the store, a list for a
+// query's; with it picked, both are the records the run holds. A run
+// started on a pull request names its branch after the ticket it names.
+func TestRelatedObjectsGoTogether(t *testing.T) {
+	parallel(t)
+	a := newApp(t)
+	tickets, f, ticket := pickTickets(a, "Review related records")
+	prs, pr := refPullRequests(a, tickets, f.ID)
+	pickAdd(a, tickets.ID, "T-1", "open")
+	pickAdd(a, tickets.ID, "T-2", "created")
+	refAddPR(a, prs.ID, "PR-1", "T-1")
+	pr2 := refAddPR(a, prs.ID, "PR-2", "T-2")
+	refAddPR(a, prs.ID, "PR-3", "T-1")
+	follow := func(object, of int64) {
+		t.Helper()
+		a.call("PUT", fmt.Sprintf("/api/objects/%d/follows", object), map[string]any{"follows": map[string]any{"object": of, "attribute": "ticket"}}, http.StatusNoContent, nil)
+	}
+	follow(ticket.ID, pr.ID)
+
+	// What each script was given, by name, as it ran.
+	given := map[string]chan scriptRun{}
+	inputs := func(run scriptRun) map[string]string {
+		got := map[string]string{}
+		for _, in := range run.Inputs {
+			got[in.Name] = in.Content
+		}
+		return got
+	}
+	script := func(flow int64, name string) process {
+		t.Helper()
+		p := a.newProcess(flow, map[string]any{"name": name, "kind": kindScript, "script": strings.ToLower(name)})
+		given[name] = make(chan scriptRun, 4)
+		a.worker.onScript(name, func(_ context.Context, run scriptRun) runResult {
+			given[name] <- run
+			out, _ := json.Marshal(data("done"))
+			return runResult{OK: true, Output: string(out)}
+		})
+		return p
+	}
+
+	// Review queries the two oldest open pull requests, and Triage, after
+	// it, the open ticket; neither is linked to the other object.
+	review := script(f.ID, "Review")
+	a.link(map[string]any{"process": review.ID, "object": pr.ID, "direction": directionInput, "query": linkQuery{State: "open", Limit: 2, Oldest: true}})
+	notes := a.newObject(f.ID, "Notes")
+	a.output(review.ID, notes.ID)
+	triage := script(f.ID, "Triage")
+	a.input(triage.ID, notes.ID)
+	a.link(map[string]any{"process": triage.ID, "object": ticket.ID, "direction": directionInput, "query": linkQuery{State: "open", Limit: 1}})
+	summary := a.newObject(f.ID, "Summary")
+	a.output(triage.ID, summary.ID)
+	a.call("PATCH", fmt.Sprintf("/api/objects/%d", summary.ID), map[string]any{"end": true}, http.StatusOK, nil)
+	a.startAt(f.ID, review.ID)
+	if ps := prbGet(a, f.ID).Problems; len(prbErrors(ps)) > 0 || slices.ContainsFunc(ps, func(p prbProblem) bool { return p.Rule == "follow-wait" }) {
+		t.Errorf("problems %s, want no errors nor waiting for the Ticket", prbDescribe(ps))
+	}
+	if d := a.finish(a.startRun(f.ID).ID); d.Status != runDone {
+		t.Fatalf("the run ended %s: %s", d.Status, describeSteps(d))
+	}
+	got := inputs(receive(t, given["Review"], "Review's step"))
+	if !strings.Contains(got["Ticket"], `"T-1"`) || !strings.Contains(got["Ticket"], `"T-2"`) || !strings.HasPrefix(got["Ticket"], "[") {
+		t.Errorf("Review, taking PR-1 and PR-2, was given the Ticket %q, want a list of T-1 and T-2", got["Ticket"])
+	}
+	got = inputs(receive(t, given["Triage"], "Triage's step"))
+	if pulls := got["Pull Request"]; !strings.Contains(pulls, `"PR-1"`) || !strings.Contains(pulls, `"PR-3"`) || strings.Contains(pulls, `"PR-2"`) {
+		t.Errorf("Triage, taking T-1, was given the Pull Request %q, want PR-1 and PR-3 naming it", pulls)
+	}
+
+	// Picked, the pull request is the one record the run works on, and
+	// the Ticket the one it names, which go with each other.
+	picking := a.newFlow("Move related records")
+	picked := recordCopy(a, prs, picking.ID, nil)
+	followed := recordCopy(a, tickets, picking.ID, nil)
+	a.call("PUT", fmt.Sprintf("/api/objects/%d/pick", picked.ID), map[string]any{"pick": map[string]any{"state": "open", "oldest": true}}, http.StatusNoContent, nil)
+	follow(followed.ID, picked.ID)
+	move := script(picking.ID, "Move")
+	a.link(map[string]any{"process": move.ID, "object": picked.ID, "direction": directionInput, "role": "instrument"})
+	done := a.newObject(picking.ID, "Done")
+	a.output(move.ID, done.ID)
+	check := script(picking.ID, "Check")
+	a.input(check.ID, done.ID)
+	a.input(check.ID, followed.ID)
+	checked := a.newObject(picking.ID, "Checked")
+	a.output(check.ID, checked.ID)
+	a.call("PATCH", fmt.Sprintf("/api/objects/%d", checked.ID), map[string]any{"end": true}, http.StatusOK, nil)
+	a.startAt(picking.ID, move.ID)
+	if d := a.finish(a.startRun(picking.ID).ID); d.Status != runDone {
+		t.Fatalf("the picking run ended %s: %s", d.Status, describeSteps(d))
+	}
+	one := func(content, key string) bool {
+		var fields map[string]string
+		return json.Unmarshal([]byte(content), &fields) == nil && fields["id"] == key
+	}
+	if got := inputs(receive(t, given["Move"], "Move's step")); !one(got["Pull Request"], "PR-1") || !one(got["Ticket"], "T-1") {
+		t.Errorf("Move, taking the picked PR-1, was given %v, want its ticket T-1 as one record", got)
+	}
+	if got := inputs(receive(t, given["Check"], "Check's step")); !one(got["Ticket"], "T-1") || !one(got["Pull Request"], "PR-1") {
+		t.Errorf("Check, taking the followed T-1, was given %v, want PR-1 as one record", got)
+	}
+
+	// A run started on a pull request, as a task board starts one, names
+	// its branch after the ticket that pull request names, which its step
+	// gets too.
+	fixing := a.newFlow("Fix related records")
+	branchRule(a, fixing.ID, "fix/{@Ticket.id}", http.StatusOK)
+	queried := recordCopy(a, prs, fixing.ID, nil)
+	ofQueried := recordCopy(a, tickets, fixing.ID, nil)
+	follow(ofQueried.ID, queried.ID)
+	fix := script(fixing.ID, "Fix")
+	a.link(map[string]any{"process": fix.ID, "object": queried.ID, "direction": directionInput, "query": linkQuery{State: "open", Limit: 1}})
+	diff := a.newObject(fixing.ID, "Diff")
+	a.output(fix.ID, diff.ID)
+	a.call("PATCH", fmt.Sprintf("/api/objects/%d", diff.ID), map[string]any{"end": true}, http.StatusOK, nil)
+	a.startAt(fixing.ID, fix.ID)
+	if ps := prbGet(a, fixing.ID).Problems; slices.ContainsFunc(ps, func(p prbProblem) bool { return p.Rule == "branch" }) {
+		t.Errorf("problems %s, want no warning about the branch, which runs on a pull request name", prbDescribe(ps))
+	}
+	var rs []run
+	a.call("POST", fmt.Sprintf("/api/structs/%d/records/runs", prs.ID), map[string]any{"flow": fixing.ID, "records": []int64{pr2}}, http.StatusCreated, &rs)
+	if d := a.finish(rs[0].ID); d.Status != runDone {
+		t.Fatalf("the run on PR-2 ended %s: %s", d.Status, describeSteps(d))
+	}
+	run := receive(t, given["Fix"], "Fix's step")
+	if ws := run.Workspace; ws == nil || ws.Named != "fix/T-2" {
+		t.Errorf("the run on PR-2 worked in %+v, want fix/T-2, after its ticket", ws)
+	}
+	if got := inputs(run); !one(got["Ticket"], "T-2") && !strings.Contains(got["Ticket"], `"T-2"`) {
+		t.Errorf("Fix, on PR-2, was given the Ticket %q, want T-2", got["Ticket"])
 	}
 }

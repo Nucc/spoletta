@@ -20,10 +20,13 @@ export const REFERENCE_PREFIX = 'refers-'
 export const referenceEdgeId = (followed: number) => `${REFERENCE_PREFIX}${followed}`
 
 // Whether another object may follow a reference the object holds: one on
-// the top board picking the record each run works on, or one runs are given
-// as they start, which is a plain object, neither a person nor a list.
+// the top board holding one record, neither a person nor a list: a shared
+// struct's copy, picking the record each run works on or not, or a plain
+// object runs are given as they start. Following one picking nothing, runs
+// hold no record of their own; the line says what goes with it to the
+// steps taking it.
 export function holdsReferences(o: ReferenceEnd): boolean {
-  return o.parent === null && o.owner === null && (o.pick !== null || (!o.shared && !o.human && !o.many))
+  return o.parent === null && o.owner === null && !o.human && !o.many
 }
 
 // Whether the object may follow a reference: a shared struct's copy on the

@@ -57,12 +57,12 @@ type runInput struct {
 	MatchedMore bool `json:"matchedMore,omitempty"`
 }
 
-// How many records a query's records were cut from, as the step is told
-// it: "" when the list holds all its query selected, else how many it
-// selected, "340", or for a query reading no further, at least how many,
-// "340+".
+// How many records a query's records, or a list of related ones, were cut
+// from, as the step is told it: "" when the list holds all its query
+// selected, else how many it selected, "340", or for a query reading no
+// further, at least how many, "340+".
 func (in runInput) cutFrom() string {
-	if in.Role != inputRecords || (in.Matched == 0 && !in.MatchedMore) {
+	if (in.Role != inputRecords && in.Role != inputRelated) || (in.Matched == 0 && !in.MatchedMore) {
 		return ""
 	}
 	var list []json.RawMessage
@@ -85,6 +85,9 @@ const (
 	inputAffected   = "affected"
 	// A query's records; see queries.go.
 	inputRecords = "records"
+	// What relates to another input through a reference; see
+	// references.go.
+	inputRelated = "related"
 )
 
 // Sent when a human process set an object to a state this process takes it
@@ -609,6 +612,9 @@ func withInputs(prompt string, inputs []runInput) string {
 		if slices.ContainsFunc(inputs, func(in runInput) bool { return in.cutFrom() != "" }) {
 			b.WriteString(" One with a matched attribute holds only the first of the records its query selected, which were as many as it says (with a +, at least so many); the rest were left out.")
 		}
+	}
+	if roles[inputRelated] {
+		fmt.Fprintf(&b, " One whose role is %s goes with another input, related to it through a reference: the record that input names, or those naming it, as one record or a JSON array of them. Use it to understand that input; a matched attribute on it says it holds only the first of so many (with a +, at least so many).", inputRelated)
 	}
 	b.WriteString("\n")
 	for _, in := range inputs {

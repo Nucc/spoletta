@@ -130,10 +130,10 @@ export default function ObjectPanel({
   const parts = ownedBy(objects, id)
   const help = useHelp()
   // The references whose record it can stand for: an attribute referring
-  // to its struct's records, of another object on the top board picking a
-  // record.
-  // Or of one runs are given as they start: a plain object on the top
-  // board, such as the ticket key a person enters.
+  // to its struct's records, of another object on the top board holding
+  // one record: a shared struct's copy, picking it or not, or a plain
+  // object runs are given as they start, such as the ticket key a person
+  // enters.
   // See references.ts, which the board's lines between them go by too.
   const references = shared && object?.source
     ? objects
@@ -439,7 +439,11 @@ export default function ObjectPanel({
               (Run with inputs, the API, a webhook), it takes the {name} record that reference names too, such as
               the ticket a pull request is for, or the one whose key a person entered. Every process linked to {name} gets it,
               and a process taking and generating {name} changes it, failing if someone else moved it on meanwhile. Other
-              runs may follow the same record at once. A record naming none starts no run. On the board, a dashed line
+              runs may follow the same record at once. A record naming none starts no run. When the other object picks
+              no record, runs hold no {name} of their own, and a process waiting for {name} waits for one a process
+              generates. Either way, related objects go together: a step taking the other object gets the {name} it
+              names too, and one taking {name} gets the other object naming it, though its process isn't linked to it.
+              On the board, a dashed line
               tagged with the attribute leads from the object holding the reference to {name}; drag one onto the other
               to draw it, and delete the line to stop following it. Another copy of the struct, with no line, is a record
               of its own.

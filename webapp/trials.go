@@ -488,6 +488,16 @@ func (w *walk) try(id int64, values map[int64]value) {
 		return
 	}
 	given = append(given, records...)
+	// What relates to what it takes through a reference goes with it; see
+	// references.go.
+	related, err := w.related(id, given)
+	if err != nil {
+		runLog(w.e.db, w.run, 0, logError, "what relates to the objects process %d takes couldn't be read: %v", id, err)
+		w.note(id, stepError, "What relates to the objects it takes couldn't be read.")
+		w.fail()
+		return
+	}
+	given = append(given, related...)
 	res, ok, _, stepID := w.attempt(id, given, nil)
 	if !ok {
 		w.fail()

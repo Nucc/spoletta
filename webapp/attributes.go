@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -660,20 +661,32 @@ func (c *outputContract) withContract(prompt string) string {
 	default:
 		fmt.Fprintf(&b, "Its arguments are %sthe keys below.\n", exactly)
 	}
-	for _, o := range c.shaped {
+	objectKeys := toolKeys(len(c.shaped), func(i int) string { return c.shaped[i].name })
+	for i, o := range c.shaped {
+		// One object alone is the arguments themselves, under no key.
+		name := quote(o.name)
+		if len(c.shaped) > 1 {
+			name = keyFor(o.name, objectKeys[i])
+		}
 		switch {
 		case o.many:
-			fmt.Fprintf(&b, "\n%q, a list of items%s, each with:\n", o.name, itemsCount(o.quantity))
+			fmt.Fprintf(&b, "\n%s, a list of items%s, each with:\n", name, itemsCount(o.quantity))
 		default:
-			fmt.Fprintf(&b, "\n%q:\n", o.name)
+			fmt.Fprintf(&b, "\n%s:\n", name)
 		}
 		writeFields(&b, o.fields, "  ")
 		if o.given != nil {
 			left := "Any key you leave out keeps"
 			if kept := o.kept(); len(kept) < len(o.fields) {
+				// Named by the keys the agent hands them in under.
+				keys := toolKeys(len(o.fields), func(i int) string { return o.fields[i].name })
+				keyOf := make(map[string]string, len(o.fields))
+				for i, f := range o.fields {
+					keyOf[f.name] = keys[i]
+				}
 				quoted := make([]string, len(kept))
 				for i, k := range kept {
-					quoted[i] = quote(k)
+					quoted[i] = quote(keyOf[k])
 				}
 				left = "Of its keys, " + strings.Join(quoted, ", ") + " may be left out; one you leave out keeps"
 			}
@@ -683,8 +696,9 @@ func (c *outputContract) withContract(prompt string) string {
 	if decides {
 		fmt.Fprintf(&b, "\n%s holds one key per object below, each a JSON object with %s, the state you decide the object is in, which must be one of those listed, and optionally %s, what the process taking it in that state is to do, such as what to change:\n",
 			decisionsKey, quote(stateKey), quote(instructionsKey))
-		for _, d := range c.decisions {
-			fmt.Fprintf(&b, "- %s: one of %s", quote(d.name), strings.Join(d.quotedStates(), ", "))
+		decisionKeys := toolKeys(len(c.decisions), func(i int) string { return c.decisions[i].name })
+		for i, d := range c.decisions {
+			fmt.Fprintf(&b, "- %s: one of %s", keyFor(d.name, decisionKeys[i]), strings.Join(d.quotedStates(), ", "))
 			if d.review {
 				b.WriteString("; you review it as you were given it, so it keeps what it holds")
 			}
@@ -700,7 +714,9 @@ func (c *outputContract) withContract(prompt string) string {
 
 // Each field, and the keys of a field holding an object, indented below it.
 func writeFields(b *strings.Builder, fs []field, indent string) {
-	for _, f := range fs {
+	keys := toolKeys(len(fs), func(i int) string { return fs[i].name })
+	for i, f := range fs {
+		key := keyFor(f.name, keys[i])
 		def := strings.TrimSpace(f.definition)
 		if f.file {
 			def = strings.TrimSpace("the path of a file you wrote. " + def)
@@ -717,9 +733,9 @@ func writeFields(b *strings.Builder, fs []field, indent string) {
 			def = "a JSON array of any values" + itemsCount(f.quantity)
 		}
 		if def == "" {
-			fmt.Fprintf(b, "%s- %s\n", indent, quote(f.name))
+			fmt.Fprintf(b, "%s- %s\n", indent, key)
 		} else {
-			fmt.Fprintf(b, "%s- %s: %s\n", indent, quote(f.name), strings.ReplaceAll(def, "\n", "\n"+indent+"  "))
+			fmt.Fprintf(b, "%s- %s: %s\n", indent, key, strings.ReplaceAll(def, "\n", "\n"+indent+"  "))
 		}
 		writeFields(b, f.fields, indent+"  ")
 	}
@@ -732,6 +748,50 @@ func itemsCount(q quantity) string {
 		return " (" + w + ")"
 	}
 	return ""
+}
+
+// The keys the submit_output tool gives the names of n siblings (an object's
+// attributes, the objects, the decisions), as the worker's output-spec.ts
+// works them out (keysOf), which this mirrors: models take only letters,
+// digits, _, . and - in a key, at most 64 (Anthropic's refuse the tool
+// otherwise), so each name has what they don't take made _, rune by rune, is
+// cut to 64, is "field" if that leaves nothing, and is numbered _2, _3, …
+// apart from the keys before it. The worker turns the call's keys back to
+// the names, so the output keeps them. The worker's testdata/tool_keys.json
+// holds both rules to the same keys (TestToolKeysFixture, and the worker's
+// scripts/output-schema.ts).
+func toolKeys(n int, name func(int) string) []string {
+	keys := make([]string, n)
+	taken := map[string]bool{}
+	for i := range keys {
+		base := toolKeyChars.ReplaceAllString(name(i), "_")
+		if len(base) > 64 {
+			base = base[:64]
+		}
+		if base == "" {
+			base = "field"
+		}
+		key := base
+		for k := 2; taken[key]; k++ {
+			suffix := fmt.Sprintf("_%d", k)
+			key = base[:min(len(base), 64-len(suffix))] + suffix
+		}
+		taken[key] = true
+		keys[i] = key
+	}
+	return keys
+}
+
+var toolKeyChars = regexp.MustCompile(`[^a-zA-Z0-9_.-]`)
+
+// A key as the prompt names it, with the name it stands for when it differs,
+// as the problems the tool sends back name it (keyFor in output-spec.ts):
+// "Root_cause" (for "Root cause").
+func keyFor(name, key string) string {
+	if key == name {
+		return quote(name)
+	}
+	return fmt.Sprintf("%s (for %s)", quote(key), quote(name))
 }
 
 func quote(s string) string {

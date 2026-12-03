@@ -13,28 +13,39 @@
 // extension, which jiti, loading this for pi, resolves as it is, and which
 // Node needs when it loads it stripping the types, as the worker's
 // scripts/output-schema.ts does.
+//
+// The parameters are keyed by names models take (keysOf): Anthropic's take
+// only letters, digits, _, . and -, at most 64, so an object or attribute
+// named "Root cause" is Root_cause in the call, with its name in its
+// description, and the call's arguments are keyed by the names again
+// (argsByName) before anything reads them; the problems sent back name both.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type, type TSchema } from "typebox";
-import { fileProblems, output, toolDescription, typeProblems } from "./output-spec.ts";
+import { argsByName, fileProblems, keysOf, named, output, toolDescription, typeProblems } from "./output-spec.ts";
 import type { Attribute, Bounds, Decision, OutputObject, Spec } from "./output-spec.ts";
 
-const fieldsSchema = (attributes: Attribute[], options: { description?: string; optional?: string[] } = {}): TSchema =>
-	Type.Object(
+const fieldsSchema = (attributes: Attribute[], options: { description?: string; optional?: string[] } = {}): TSchema => {
+	const keys = keysOf(attributes.map((a) => a.name));
+	return Type.Object(
 		Object.fromEntries(
-			attributes.map((a) => [a.name, options.optional?.includes(a.name) ? Type.Optional(attributeSchema(a)) : attributeSchema(a)]),
+			attributes.map((a, i) => {
+				const schema = attributeSchema(a, keys[i]);
+				return [keys[i], options.optional?.includes(a.name) ? Type.Optional(schema) : schema];
+			}),
 		),
 		{ description: options.description, additionalProperties: false },
 	);
+};
 
 const bounds = (b: Bounds): Bounds => ({
 	...(b.minItems ? { minItems: b.minItems } : {}),
 	...(b.maxItems !== undefined ? { maxItems: b.maxItems } : {}),
 });
 
-function attributeSchema(a: Attribute): TSchema {
-	const description = a.description || undefined;
+function attributeSchema(a: Attribute, key: string): TSchema {
+	const description = named(a.name, key, a.description);
 	if (a.file) return Type.String({ description });
 	if (a.attributes?.length) {
 		return a.many
@@ -61,9 +72,13 @@ const objectSchema = (o: OutputObject) => fieldsSchema(o.attributes, { optional:
 
 const listSchema = (o: OutputObject) => Type.Array(objectSchema(o), bounds(o));
 
-const partSchema = (o: OutputObject): TSchema => (o.many ? listSchema(o) : objectSchema(o));
+const partSchema = (o: OutputObject, key: string): TSchema => {
+	const description = named(o.name, key);
+	const schema = o.many ? listSchema(o) : objectSchema(o);
+	return description ? { ...schema, description } : schema;
+};
 
-const decisionSchema = (d: Decision): TSchema =>
+const decisionSchema = (d: Decision, key: string): TSchema =>
 	Type.Object(
 		{
 			state: Type.Union(
@@ -74,11 +89,15 @@ const decisionSchema = (d: Decision): TSchema =>
 				Type.String({ description: "What the process taking it in that state is to do, such as what to change" }),
 			),
 		},
-		{ additionalProperties: false },
+		{ additionalProperties: false, description: named(d.name, key) },
 	);
 
-const decisionsSchema = (ds: Decision[]): TSchema =>
-	Type.Object(Object.fromEntries(ds.map((d) => [d.name, decisionSchema(d)])), { additionalProperties: false });
+const decisionsSchema = (ds: Decision[]): TSchema => {
+	const keys = keysOf(ds.map((d) => d.name));
+	return Type.Object(Object.fromEntries(ds.map((d, i) => [keys[i], decisionSchema(d, keys[i])])), {
+		additionalProperties: false,
+	});
+};
 
 // The output alone, as the webapp reads it: under output it needn't be an
 // object, so a single list is the array itself.
@@ -103,10 +122,12 @@ function parameters(spec: Spec): TSchema {
 			return objectSchema(first);
 		case "items":
 			return Type.Object({ items: listSchema(first) }, { additionalProperties: false });
-		default:
-			return Type.Object(Object.fromEntries(spec.objects.map((o) => [o.name, partSchema(o)])), {
+		default: {
+			const keys = keysOf(spec.objects.map((o) => o.name));
+			return Type.Object(Object.fromEntries(spec.objects.map((o, i) => [keys[i], partSchema(o, keys[i])])), {
 				additionalProperties: false,
 			});
+		}
 	}
 }
 
@@ -126,7 +147,7 @@ export default function (pi: ExtensionAPI) {
 		],
 		parameters: toolParameters(spec),
 		async execute(_toolCallId, params) {
-			const args = params as Record<string, unknown>;
+			const args = argsByName(spec, params as Record<string, unknown>);
 			const problems = [...fileProblems(spec, args), ...typeProblems(spec, args)];
 			if (problems.length > 0) throw new Error(problems.join("\n"));
 			writeFileSync(spec.resultFile, JSON.stringify(output(spec, args)));

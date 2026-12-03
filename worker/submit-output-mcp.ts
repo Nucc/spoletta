@@ -10,11 +10,12 @@
 // (jsonSchema in output-spec.ts). Claude Code hands the server whatever the
 // agent called the tool with, unchecked, so the server checks the call
 // against that schema itself (check), naming what is wrong in the board's
-// words as output-spec.ts's own checks do, then checks files, patterns and
-// dates as pi's extension does. A call with problems is answered with them,
-// as an error the agent sees and fixes; one without writes the output where
-// the worker reads it, as pi's extension does, and a later call writes it
-// over.
+// words as output-spec.ts's own checks do, each key with the name it stands
+// for where they differ, then keys the call by names (argsByName) and checks
+// files, patterns and dates as pi's extension does. A call with problems is
+// answered with them, as an error the agent sees and fixes; one without
+// writes the output where the worker reads it, as pi's extension does, and a
+// later call writes it over.
 //
 // It speaks JSON-RPC 2.0, a message a line, on stdin and stdout: stdout
 // carries nothing but its answers, anything else goes to stderr. It answers
@@ -25,8 +26,8 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { fileProblems, jsonSchema, output, toolDescription, typeProblems } from "./output-spec.ts";
-import type { JSONSchema, Spec } from "./output-spec.ts";
+import { argsByName, fileProblems, jsonSchema, keyFor, keysOf, objectFor, output, toolDescription, typeProblems } from "./output-spec.ts";
+import type { Attribute, JSONSchema, Spec } from "./output-spec.ts";
 
 // The protocol versions it speaks, the latest first: a client asking for one
 // of them gets it, any other the latest, which it may then refuse.
@@ -57,9 +58,34 @@ type Path = (string | number)[];
 // Each attribute in quotes and each item of a list by its number from 1.
 const steps = (p: Path) => p.map((s) => (typeof s === "number" ? ` item ${s + 1}` : ` ${JSON.stringify(s)}`)).join("");
 
+// The attributes and items a path goes through, from the attributes given:
+// each attribute by its key, with its name when that differs, followed down
+// into its own attributes, and each item by its number from 1. A key no
+// attribute has is in quotes as it is, and so is anything below it.
+function attributeSteps(attributes: Attribute[] | undefined, p: Path): string {
+	let at = attributes;
+	return p
+		.map((s) => {
+			if (typeof s === "number") return ` item ${s + 1}`;
+			const i = keysOf((at ?? []).map((a) => a.name)).indexOf(s);
+			const a = i < 0 ? undefined : at?.[i];
+			at = a?.attributes;
+			return ` ${a ? keyFor(a.name, s) : JSON.stringify(s)}`;
+		})
+		.join("");
+}
+
+// The object, or the decision, under a key of the call, as a problem names
+// it, or the key as it is when no object or decision has it.
+function objectAt(things: { name: string }[], key: string | number): { words: string; index: number } | null {
+	const index = keysOf(things.map((t) => t.name)).indexOf(String(key));
+	return index < 0 ? null : { words: objectFor(things[index].name, String(key)), index };
+}
+
 // Where a value is in the call, in the board's words, as typeProblems and
-// fileProblems say it: the object's name, then its attributes and items, so
-// that items[1].title of a list of tickets is `Ticket item 2 "title"`. A
+// fileProblems say it: the object, then its attributes and items, so that
+// items[1].title of a list of tickets is `Ticket item 2 "title"`, and an
+// attribute "CI Run" the call keys CI_Run is `"CI_Run" (for "CI Run")`. A
 // parameter wrapping objects (items, output, decisions) is named as it is
 // when the problem is with the parameter itself, and so is any other key the
 // call has where no object goes; a decision is "the decision on" its object.
@@ -69,16 +95,19 @@ function where(path: Path): string {
 	const named = (p: Path) => steps(p).slice(1);
 	let p = path;
 	if (spec.decisions?.length) {
-		if (p[0] === "decisions" && p.length > 1) return `the decision on ${p[1]}${steps(p.slice(2))}`;
+		if (p[0] === "decisions" && p.length > 1) {
+			return `the decision on ${objectAt(spec.decisions, p[1])?.words ?? p[1]}${steps(p.slice(2))}`;
+		}
 		if (p[0] !== "output" || p.length === 1) return named(p);
 		p = p.slice(1);
-		if (spec.shape === "items") return `${first.name}${steps(p)}`;
+		if (spec.shape === "items") return `${first.name}${attributeSteps(first.attributes, p)}`;
 	} else if (spec.shape === "items") {
 		if (p[0] !== "items" || p.length === 1) return named(p);
-		return `${first.name}${steps(p.slice(1))}`;
+		return `${first.name}${attributeSteps(first.attributes, p.slice(1))}`;
 	}
-	if (spec.shape === "object") return `${first.name}${steps(p)}`;
-	return spec.objects.some((o) => o.name === p[0]) ? `${p[0]}${steps(p.slice(1))}` : named(p);
+	if (spec.shape === "object") return `${first.name}${attributeSteps(first.attributes, p)}`;
+	const o = objectAt(spec.objects, p[0]);
+	return o ? `${o.words}${attributeSteps(spec.objects[o.index].attributes, p.slice(1))}` : named(p);
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -160,7 +189,7 @@ function submit(args: unknown): { text: string; isError?: boolean } {
 	const problems: string[] = [];
 	check(schema, args, [], problems);
 	if (problems.length === 0) {
-		const params = args as Record<string, unknown>;
+		const params = argsByName(spec, args as Record<string, unknown>);
 		try {
 			problems.push(...fileProblems(spec, params), ...typeProblems(spec, params));
 			if (problems.length === 0) writeFileSync(spec.resultFile, JSON.stringify(output(spec, params)));

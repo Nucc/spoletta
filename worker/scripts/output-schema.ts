@@ -6,7 +6,9 @@
 // and must be the same JSON, typebox's own marks aside. Then the server is
 // started over a pipe, as Claude Code starts it, and driven through a session:
 // what it answers, the problems a bad call comes back with, the output a good
-// one writes, and that it ends with its stdin.
+// one writes, and that it ends with its stdin. First of all, the keys the tool
+// gives names are checked against testdata/tool_keys.json, which the
+// webapp's toolKeys, naming them in the prompt, is checked against too.
 //
 // typebox is only installed inside pi, so the schemas are compared when pi
 // is installed (globally, or where PI_PACKAGE says), and skipped, saying so,
@@ -21,7 +23,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { jsonSchema, toolDescription } from "../output-spec.ts";
+import { argsByName, jsonSchema, keysOf, toolDescription } from "../output-spec.ts";
 import type { Attribute, Spec } from "../output-spec.ts";
 
 const worker = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -219,6 +221,11 @@ const specs: Record<string, Spec> = {
 		objects: [{ name: "Ticket", many: false, attributes: [attr("key", { type: "text" }), attr("summary")], optional: ["key", "summary"] }],
 		...nowhere,
 	},
+	"an object given attributes named as no key": {
+		shape: "object",
+		objects: [{ name: "Pull request", many: false, attributes: [attr("CI Run"), attr("Review notes")], optional: ["CI Run"] }],
+		...nowhere,
+	},
 	"objects, one given, and decisions": {
 		shape: "objects",
 		objects: [
@@ -229,6 +236,37 @@ const specs: Record<string, Spec> = {
 		...nowhere,
 	},
 };
+
+// --- The keys the tool gives names.
+
+// keysOf against the cases the webapp's toolKeys is held to as well, so the
+// keys the prompt names are the keys the tool takes; and a call keyed by them
+// keyed by the names again.
+function checkKeys() {
+	const fixture = JSON.parse(readFileSync(join(worker, "testdata", "tool_keys.json"), "utf8")) as { cases: { names: string[]; keys: string[] }[] };
+	if (!fixture.cases?.length) fail("testdata/tool_keys.json holds no cases");
+	for (const { names, keys } of fixture.cases) expect(`the keys of ${JSON.stringify(names)}`, keysOf(names), keys);
+
+	expect("the schema of attributes named as no key", jsonSchema(specs["an object given attributes named as no key"]), {
+		type: "object",
+		required: ["Review_notes"],
+		properties: { CI_Run: { description: '"CI Run"' }, Review_notes: { description: '"Review notes"' } },
+		additionalProperties: false,
+	});
+
+	// Only keys the call has: toString, which every object inherits, left out
+	// stays out, and __proto__ handed in is a key like any other.
+	const spec: Spec = {
+		shape: "object",
+		objects: [{ name: "Odd", many: false, attributes: [attr("toString"), attr("__proto__"), attr("Root cause")], optional: ["toString"] }],
+		...nowhere,
+	};
+	const args = argsByName(spec, JSON.parse('{"__proto__": 1, "Root_cause": 2}'));
+	expect("a call keyed by names, as JSON", JSON.stringify(args), '{"__proto__":1,"Root cause":2}');
+	expect("a call keyed by names, its prototype", Object.getPrototypeOf(args) === Object.prototype, true);
+	expect("a call keyed by names, what it left out", Object.hasOwn(args, "toString"), false);
+	if (failures === 0) console.log(`ok: the tool keys names as the webapp does for ${fixture.cases.length} sets of names`);
+}
 
 // --- pi's schemas against the MCP server's.
 
@@ -384,6 +422,7 @@ async function driveServer() {
 		await aList(dir, files);
 		await anObjectAndDecisions(dir, files);
 		await anObjectGiven(dir, files);
+		await namesAsNoKey(dir, files);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -522,18 +561,20 @@ async function anObjectAndDecisions(dir: string, files: string) {
 	expect("an unknown tool", said(await s.call({}, "other_tool")), { lines: [`There is no tool "other_tool"; the only one is submit_output.`], isError: true });
 
 	expect("a call without output or decisions", said(await s.call({})), { lines: [`"output" is required`, `"decisions" is required`], isError: true });
-	const m = await s.call({ output: { summary: "s", extra: 1 }, decisions: { "Pull request": { state: "merged" }, Bug: { state: "open" } } });
+	const m = await s.call({ output: { summary: "s", extra: 1 }, decisions: { Pull_request: { state: "merged" }, Bug: { state: "open" } } });
 	expect("a call with bad decisions", said(m), {
 		lines: [
 			`Review "extra" isn't expected; leave it out`,
-			`the decision on Pull request "state" must be one of "approved", "changes requested"`,
+			`the decision on Pull_request (for Pull request) "state" must be one of "approved", "changes requested"`,
 			`the decision on Bug isn't expected; leave it out`,
 		],
 		isError: true,
 	});
-	const good = { output: { summary: "Fine" }, decisions: { "Pull request": { state: "changes requested", instructions: "Rename it" } } };
+	const decision = { state: "changes requested", instructions: "Rename it" };
+	// Called by the keys models take, "Pull request" being Pull_request, and written by name.
+	const good = { output: { summary: "Fine" }, decisions: { Pull_request: decision } };
 	expect("a good call with decisions", said(await s.call(good)).isError, false);
-	expect("what it wrote with decisions", readFileSync(spec.resultFile, "utf8"), JSON.stringify(good));
+	expect("what it wrote with decisions", readFileSync(spec.resultFile, "utf8"), JSON.stringify({ output: good.output, decisions: { "Pull request": decision } }));
 
 	const { code, left } = await s.close();
 	expect("how it exited when stdin ended", code, 0);
@@ -574,7 +615,78 @@ async function anObjectGiven(dir: string, files: string) {
 	expect("what it wrote unasked", left, []);
 }
 
+// Objects and attributes named as no key, called by the keys models take:
+// every problem, of the schema or of files, patterns and dates, names each
+// key with the name it stands for, and the output is written by name.
+async function namesAsNoKey(dir: string, files: string) {
+	const spec: Spec = {
+		shape: "objects",
+		objects: [
+			{
+				name: "Root cause",
+				many: false,
+				attributes: [
+					attr("Where in code", { type: "text", pattern: "^[a-z/]+\\.go:[0-9]+$" }),
+					attr("Found at", { type: "datetime" }),
+					attr("Log file", { file: true }),
+					attr("Steps taken", { many: true, attributes: [attr("What ran", { type: "text" })] }),
+				],
+				optional: ["Found at"],
+			},
+			{ name: "Fix", many: true, attributes: [attr("url")] },
+		],
+		filesDir: files,
+		resultFile: join(dir, "root-cause.json"),
+	};
+	const specFile = join(dir, "root-cause-spec.json");
+	writeFileSync(specFile, JSON.stringify(spec));
+	const s = start(specFile);
+	await s.request("initialize", { protocolVersion: "2025-06-18", capabilities: {} });
+	s.notify("notifications/initialized");
+
+	const cause = "Root_cause (for Root cause)";
+	const fix = [{ url: "https://example.com/pull/1" }];
+	expect("a call of the wrong shape, by keys", said(await s.call({ Root_cause: { Where_in_code: 5, Steps_taken: [{}], "Root cause": 1 }, Fix: fix })), {
+		lines: [
+			`${cause} "Log_file" (for "Log file") is required`,
+			`${cause} "Where_in_code" (for "Where in code") must be text`,
+			`${cause} "Steps_taken" (for "Steps taken") item 1 "What_ran" (for "What ran") is required`,
+			`${cause} "Root cause" isn't expected; leave it out`,
+		],
+		isError: true,
+	});
+	const steps = [{ What_ran: "go test ./..." }];
+	expect(
+		"a call with a bad file, pattern and date, by keys",
+		said(await s.call({ Root_cause: { Where_in_code: "Main.go", Found_at: "yesterday", Log_file: "missing.log", Steps_taken: steps }, Fix: fix })),
+		{
+			lines: [
+				`${cause} "Log_file" (for "Log file"): missing.log doesn't exist`,
+				`${cause} "Where_in_code" (for "Where in code"): "Main.go" doesn't match the regular expression ^[a-z/]+\\.go:[0-9]+$`,
+				`${cause} "Found_at" (for "Found at") must be a date such as 2026-11-03, or a date and time in RFC 3339 such as 2026-11-03T09:00:00Z`,
+			],
+			isError: true,
+		},
+	);
+	if (existsSync(spec.resultFile)) fail("a call with problems wrote the output");
+	const good = { Root_cause: { Where_in_code: "webapp/main.go:12", Log_file: "report.md", Steps_taken: steps }, Fix: fix };
+	expect("a good call by keys", said(await s.call(good)).isError, false);
+	expect(
+		"what it wrote by name",
+		readFileSync(spec.resultFile, "utf8"),
+		JSON.stringify({
+			"Root cause": { "Where in code": "webapp/main.go:12", "Log file": resolve(files, "report.md"), "Steps taken": [{ "What ran": "go test ./..." }] },
+			Fix: fix,
+		}),
+	);
+
+	const { code, left } = await s.close();
+	expect("how it exited when stdin ended", code, 0);
+	expect("what it wrote unasked", left, []);
+}
+
 try {
+	checkKeys();
 	await compareSchemas();
 	await driveServer();
 	if (failures === 0) console.log("ok: the MCP server answers a session, checks calls and writes the output");

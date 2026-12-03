@@ -26,6 +26,16 @@
 // next to decisions: for each object it decides on, the state, one of those
 // listed, and maybe instructions for the process taking it in that state.
 // Deciding only on objects it reviews, it hands in only decisions.
+//
+// The parameters are keyed by names models take (keysOf): Anthropic's refuse
+// a tool whose keys have anything but letters, digits, _, . and -, or more
+// than 64 of them, and a board's objects, attributes and decisions may be
+// named anything, such as "Root cause". Each key's description names what it
+// stands for when it differs, the prompt names both (the webapp's toolKeys
+// and keyFor, which mirror keysOf and keyFor here), and so does every problem
+// the tool sends back, so an agent knows which key to send. The call is keyed
+// by the names again (argsByName) before anything else reads it, so the
+// checks here, the output written and the webapp all go by names.
 
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
@@ -73,6 +83,98 @@ export type Spec = {
 	resultFile: string;
 };
 
+// The keys the parameters give the names of siblings, in order: each name
+// with what models don't take in a key made _, code point by code point, cut
+// to 64, "field" if that leaves nothing, and numbered _2, _3, … apart from
+// the keys before it. The webapp's toolKeys is the same rule, naming the keys
+// in the prompt; testdata/tool_keys.json holds both to it.
+export function keysOf(names: string[]): string[] {
+	const taken = new Set<string>();
+	return names.map((name) => {
+		// With u, by code point, as Go's regexp replaces by rune.
+		const base = name.replace(/[^a-zA-Z0-9_.-]/gu, "_").slice(0, 64) || "field";
+		let key = base;
+		for (let n = 2; taken.has(key); n++) key = `${base.slice(0, 64 - String(n).length - 1)}_${n}`;
+		taken.add(key);
+		return key;
+	});
+}
+
+// The description of what a key stands for, naming it when the key doesn't.
+export const named = (name: string, key: string, description?: string): string | undefined =>
+	key === name ? description || undefined : `${JSON.stringify(name)}${description ? `: ${description}` : ""}`;
+
+// A key as a problem names it, with the name it stands for when it differs,
+// as the webapp's keyFor names it in the prompt: "CI_Run" (for "CI Run").
+export const keyFor = (name: string, key: string): string =>
+	key === name ? JSON.stringify(name) : `${JSON.stringify(key)} (for ${JSON.stringify(name)})`;
+
+// An object as a problem names it, bare as it always has, with the name it
+// stands for when its key differs: Pull_request (for Pull request).
+export const objectFor = (name: string, key: string): string => (key === name ? name : `${key} (for ${name})`);
+
+// How problems name each object, in order: by its name where it is the
+// arguments, the items or the output, under no key of its own; else by its
+// key, with its name when that differs.
+export function objectWords(spec: Spec): string[] {
+	if (spec.shape !== "objects") return spec.objects.map((o) => o.name);
+	const keys = keysOf(spec.objects.map((o) => o.name));
+	return spec.objects.map((o, i) => objectFor(o.name, keys[i]));
+}
+
+// A JSON object keyed as keysOf keys names, keyed by the names again. Only
+// its own keys are read, and the result is built from entries, so a name
+// such as "toString" or "__proto__" is a key like any other.
+function byName<T extends { name: string }>(
+	things: T[],
+	value: unknown,
+	each: (thing: T, value: unknown) => unknown = (_, v) => v,
+): unknown {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+	const given = value as Record<string, unknown>;
+	const keys = keysOf(things.map((t) => t.name));
+	return Object.fromEntries(things.flatMap((t, i) => (Object.hasOwn(given, keys[i]) ? [[t.name, each(t, given[keys[i]])]] : [])));
+}
+
+const listOf = (value: unknown, each: (item: unknown) => unknown): unknown =>
+	Array.isArray(value) ? value.map(each) : value;
+
+const fieldsByName = (attributes: Attribute[], value: unknown): unknown =>
+	byName(attributes, value, (a, v) =>
+		a.attributes?.length ? (a.many ? listOf(v, (item) => fieldsByName(a.attributes!, item)) : fieldsByName(a.attributes, v)) : v,
+	);
+
+const objectByName = (o: OutputObject, value: unknown): unknown =>
+	o.many ? listOf(value, (item) => fieldsByName(o.attributes, item)) : fieldsByName(o.attributes, value);
+
+function paramsByName(spec: Spec, value: unknown): unknown {
+	const [first] = spec.objects;
+	switch (spec.shape) {
+		case "object":
+			return fieldsByName(first.attributes, value);
+		case "items": {
+			const items = (value as Record<string, unknown> | undefined)?.items;
+			return { items: listOf(items, (item) => fieldsByName(first.attributes, item)) };
+		}
+		default:
+			return byName(spec.objects, value, objectByName);
+	}
+}
+
+// The call's arguments keyed by the objects', attributes' and decisions'
+// names, as the rest of the tool and the webapp read them. A key the call
+// left out stays left out.
+export function argsByName(spec: Spec, args: Record<string, unknown>): Record<string, unknown> {
+	if (!spec.decisions?.length) return paramsByName(spec, args) as Record<string, unknown>;
+	const decisions = byName(spec.decisions, args.decisions);
+	if (spec.shape === "decisions") return { decisions };
+	const output =
+		spec.shape === "items"
+			? listOf(args.output, (item) => fieldsByName(spec.objects[0].attributes, item))
+			: paramsByName(spec, args.output);
+	return { output, decisions };
+}
+
 // What the tool says it is for, the same to both agents.
 export const toolDescription =
 	"Hand in what you generate. Its parameters are exactly the objects you generate; call it once as your last action, and only once the work is finished.";
@@ -111,13 +213,15 @@ export function regExp(pattern: string): RegExp | null {
 }
 
 // Says what is wrong with each text attribute not matching its pattern and
-// each date and time not written as one, at any depth.
+// each date and time not written as one, at any depth, naming each by its
+// key and name.
 export function typeProblems(spec: Spec, params: Record<string, unknown>): string[] {
 	const problems: string[] = [];
 	const check = (attributes: Attribute[], items: unknown[], at: string, many: boolean) => {
-		for (const a of attributes) {
+		const keys = keysOf(attributes.map((a) => a.name));
+		for (const [k, a] of attributes.entries()) {
 			items.forEach((item, i) => {
-				const where = `${at}${many ? ` item ${i + 1}` : ""} "${a.name}"`;
+				const where = `${at}${many ? ` item ${i + 1}` : ""} ${keyFor(a.name, keys[k])}`;
 				const value = (item as Record<string, unknown>)?.[a.name];
 				if (a.attributes?.length) {
 					if (value !== undefined) check(a.attributes, a.many ? (Array.isArray(value) ? value : []) : [value], where, Boolean(a.many));
@@ -132,20 +236,23 @@ export function typeProblems(spec: Spec, params: Record<string, unknown>): strin
 			});
 		}
 	};
-	for (const [o, items] of parts(spec, params)) check(o.attributes, items, o.name, o.many);
+	const words = objectWords(spec);
+	for (const [o, items] of parts(spec, params)) check(o.attributes, items, words[spec.objects.indexOf(o)], o.many);
 	return problems;
 }
 
 // Says what is wrong with each file attribute that doesn't name a file in
-// the files directory, at any depth, and makes the paths of those that do
-// absolute. One the agent left out, keeping the file it was given, is fine.
+// the files directory, at any depth, naming each by its key and name, and
+// makes the paths of those that do absolute. One the agent left out, keeping
+// the file it was given, is fine.
 export function fileProblems(spec: Spec, params: Record<string, unknown>): string[] {
 	const root = realpathSync(spec.filesDir);
 	const problems: string[] = [];
 	const check = (attributes: Attribute[], items: unknown[], at: string, many: boolean, optional: string[] = []) => {
-		for (const a of attributes) {
+		const keys = keysOf(attributes.map((a) => a.name));
+		for (const [k, a] of attributes.entries()) {
 			items.forEach((item, i) => {
-				const where = `${at}${many ? ` item ${i + 1}` : ""} "${a.name}"`;
+				const where = `${at}${many ? ` item ${i + 1}` : ""} ${keyFor(a.name, keys[k])}`;
 				const value = (item as Record<string, unknown>)?.[a.name];
 				if (value === undefined && optional.includes(a.name)) return;
 				if (!a.file) {
@@ -177,7 +284,8 @@ export function fileProblems(spec: Spec, params: Record<string, unknown>): strin
 			});
 		}
 	};
-	for (const [o, items] of parts(spec, params)) check(o.attributes, items, o.name, o.many, o.optional);
+	const words = objectWords(spec);
+	for (const [o, items] of parts(spec, params)) check(o.attributes, items, words[spec.objects.indexOf(o)], o.many, o.optional);
 	return problems;
 }
 
@@ -186,11 +294,16 @@ export function fileProblems(spec: Spec, params: Record<string, unknown>): strin
 // here standing for the one of the same name there: every property of an
 // object is required but a decision's instructions and an object's optional
 // attributes, an empty description is left out, and a list's minItems is
-// given only when above 0.
+// given only when above 0. Objects, attributes and decisions are keyed by
+// keysOf, each key's description naming what it stands for when it differs
+// (named); an object's optional attributes are listed by name, as given.
 export type JSONSchema = { [key: string]: unknown };
 
-const fieldsSchema = (attributes: Attribute[], options: { description?: string; optional?: string[] } = {}): JSONSchema =>
-	objectOf(Object.fromEntries(attributes.map((a) => [a.name, attributeSchema(a)])), options.optional ?? [], options.description);
+const fieldsSchema = (attributes: Attribute[], options: { description?: string; optional?: string[] } = {}): JSONSchema => {
+	const keys = keysOf(attributes.map((a) => a.name));
+	const optional = keys.filter((_, i) => options.optional?.includes(attributes[i].name));
+	return objectOf(Object.fromEntries(attributes.map((a, i) => [keys[i], attributeSchema(a, keys[i])])), optional, options.description);
+};
 
 // An object of the properties given, all of them required but those named
 // optional, and nothing else, in the order typebox writes its keys.
@@ -215,8 +328,8 @@ const arrayOf = (items: JSONSchema, b: Bounds, description?: string): JSONSchema
 
 const typed = (type: string, description?: string): JSONSchema => ({ type, ...(description ? { description } : {}) });
 
-function attributeSchema(a: Attribute): JSONSchema {
-	const description = a.description || undefined;
+function attributeSchema(a: Attribute, key: string): JSONSchema {
+	const description = named(a.name, key, a.description);
 	if (a.file) return typed("string", description);
 	if (a.attributes?.length) {
 		return a.many ? arrayOf(fieldsSchema(a.attributes), a, description) : fieldsSchema(a.attributes, { description });
@@ -241,9 +354,13 @@ const objectSchema = (o: OutputObject) => fieldsSchema(o.attributes, { optional:
 
 const listSchema = (o: OutputObject) => arrayOf(objectSchema(o), o);
 
-const partSchema = (o: OutputObject): JSONSchema => (o.many ? listSchema(o) : objectSchema(o));
+const partSchema = (o: OutputObject, key: string): JSONSchema => {
+	const description = named(o.name, key);
+	const schema = o.many ? listSchema(o) : objectSchema(o);
+	return description ? { ...schema, description } : schema;
+};
 
-const decisionSchema = (d: Decision): JSONSchema =>
+const decisionSchema = (d: Decision, key: string): JSONSchema =>
 	objectOf(
 		{
 			state: {
@@ -253,10 +370,13 @@ const decisionSchema = (d: Decision): JSONSchema =>
 			instructions: typed("string", "What the process taking it in that state is to do, such as what to change"),
 		},
 		["instructions"],
+		named(d.name, key),
 	);
 
-const decisionsSchema = (ds: Decision[]): JSONSchema =>
-	objectOf(Object.fromEntries(ds.map((d) => [d.name, decisionSchema(d)])), []);
+const decisionsSchema = (ds: Decision[]): JSONSchema => {
+	const keys = keysOf(ds.map((d) => d.name));
+	return objectOf(Object.fromEntries(ds.map((d, i) => [keys[i], decisionSchema(d, keys[i])])), []);
+};
 
 // The output alone, as the webapp reads it: under output it needn't be an
 // object, so a single list is the array itself.
@@ -277,7 +397,9 @@ function parameters(spec: Spec): JSONSchema {
 			return objectSchema(first);
 		case "items":
 			return objectOf({ items: listSchema(first) }, []);
-		default:
-			return objectOf(Object.fromEntries(spec.objects.map((o) => [o.name, partSchema(o)])), []);
+		default: {
+			const keys = keysOf(spec.objects.map((o) => o.name));
+			return objectOf(Object.fromEntries(spec.objects.map((o, i) => [keys[i], partSchema(o, keys[i])])), []);
+		}
 	}
 }

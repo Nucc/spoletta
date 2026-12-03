@@ -1217,6 +1217,12 @@ definitions do that.
   decisions: for each decided object, the chosen state and optional
   instructions for whoever takes it in that state. An object it **reviews**
   (takes too) keeps its content, so only the decision goes in.
+- Names may have any characters, spaces included. The agent's tool keys
+  each object, attribute and decision as models take keys, what isn't a
+  letter, digit, `_`, `.` or `-` made `_` (`Root cause` is `Root_cause`),
+  and the prompt and the problems the tool sends back name both; the
+  worker turns the keys back, so what is stored and what later processes
+  take keeps the board's names. A script prints the names as they are.
 
 ### 5.3 A script
 

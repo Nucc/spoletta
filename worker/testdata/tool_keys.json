@@ -1,0 +1,164 @@
+{
+  "cases": [
+    {
+      "names": [
+        "title",
+        "Root cause",
+        "Root_cause",
+        "",
+        "café 🙂",
+        "a.b-c",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "keys": [
+        "title",
+        "Root_cause",
+        "Root_cause_2",
+        "field",
+        "caf___",
+        "a.b-c",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_2"
+      ]
+    },
+    {
+      "names": [
+        "Root_cause",
+        "Root cause"
+      ],
+      "keys": [
+        "Root_cause",
+        "Root_cause_2"
+      ]
+    },
+    {
+      "names": [
+        "a b",
+        "a_b",
+        "a_b_2"
+      ],
+      "keys": [
+        "a_b",
+        "a_b_2",
+        "a_b_2_2"
+      ]
+    },
+    {
+      "names": [
+        "a_b_2",
+        "a b",
+        "a_b"
+      ],
+      "keys": [
+        "a_b_2",
+        "a_b",
+        "a_b_3"
+      ]
+    },
+    {
+      "names": [
+        "",
+        ""
+      ],
+      "keys": [
+        "field",
+        "field_2"
+      ]
+    },
+    {
+      "names": [
+        "field",
+        ""
+      ],
+      "keys": [
+        "field",
+        "field_2"
+      ]
+    },
+    {
+      "names": [
+        "A-Z_a.z-09",
+        "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      ],
+      "keys": [
+        "A-Z_a.z-09",
+        "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      ]
+    },
+    {
+      "names": [
+        "user@example.com",
+        "a/b\\c",
+        "tab\there",
+        "new\nline",
+        "quote\"s",
+        "50%",
+        "(x)"
+      ],
+      "keys": [
+        "user_example.com",
+        "a_b_c",
+        "tab_here",
+        "new_line",
+        "quote_s",
+        "50_",
+        "_x_"
+      ]
+    },
+    {
+      "names": [
+        "é",
+        "日本語",
+        "🙂🙂",
+        "Ünïcödé"
+      ],
+      "keys": [
+        "e_",
+        "___",
+        "__",
+        "_n_c_d_"
+      ]
+    },
+    {
+      "names": [
+        "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      ],
+      "keys": [
+        "________________________________________________________________",
+        "_______________________________________________________________2",
+        "_______________________________________________________________3"
+      ]
+    },
+    {
+      "names": [
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      ],
+      "keys": [
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_2",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_3",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_4",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_5",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_6",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_7",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_8",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_9",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_10",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_11"
+      ]
+    }
+  ]
+}

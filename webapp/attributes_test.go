@@ -488,6 +488,58 @@ func TestStepFilesDir(t *testing.T) {
 	}
 }
 
+// The submit_output tool keys names as models take them, as the worker's
+// output-spec.ts does, and the prompt names those keys with the names they
+// stand for.
+func TestToolKeys(t *testing.T) {
+	long := strings.Repeat("a", 70)
+	names := []string{"title", "Root cause", "Root_cause", "", "café 🙂", "a.b-c", long, long}
+	want := []string{"title", "Root_cause", "Root_cause_2", "field", "caf___", "a.b-c", long[:64], long[:62] + "_2"}
+	if got := toolKeys(len(names), func(i int) string { return names[i] }); !slices.Equal(got, want) {
+		t.Errorf("toolKeys = %q, want %q", got, want)
+	}
+	c := &outputContract{shaped: []shapedObject{
+		{id: 1, name: "Root cause", fields: []field{{name: "Where in code"}, {name: "file"}}},
+		{id: 2, name: "Fix", fields: []field{{name: "url"}}},
+	}, decisions: []decidedObject{{id: 1, name: "Bug report", states: []objectState{{Name: "open"}, {Name: "fixed"}}}}}
+	text := c.withContract("Do it.")
+	for _, want := range []string{`"Root_cause" (for "Root cause"):`, `- "Where_in_code" (for "Where in code")`, `- "file"`, `"Fix":`, `- "Bug_report" (for "Bug report"): one of`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("contract lacks %q:\n%s", want, text)
+		}
+	}
+}
+
+// toolKeys here and keysOf in the worker's output-spec.ts are one rule
+// written twice, the worker's keying the tool and this naming its keys in
+// the prompt, so a name keyed apart would have the agent send a key the tool
+// doesn't take. The worker's testdata/tool_keys.json lists sets of siblings'
+// names and the keys each has to get; this checks toolKeys against it, and
+// the worker's scripts/output-schema.ts checks keysOf.
+func TestToolKeysFixture(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "worker", "testdata", "tool_keys.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Cases []struct {
+			Names []string `json:"names"`
+			Keys  []string `json:"keys"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(b, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if len(fixture.Cases) == 0 {
+		t.Fatal("tool_keys.json holds no cases")
+	}
+	for _, c := range fixture.Cases {
+		if got := toolKeys(len(c.Names), func(i int) string { return c.Names[i] }); !slices.Equal(got, c.Keys) {
+			t.Errorf("toolKeys(%q) = %q, want %q", c.Names, got, c.Keys)
+		}
+	}
+}
+
 // A pull request an agent moves on: it takes it and generates it, so what it
 // was given of it it may leave out, keeping those values, and a list, an
 // object it doesn't take or an attribute it wasn't given stays required.
@@ -613,7 +665,7 @@ func TestWithContractGiven(t *testing.T) {
 	text := c.withContract("Do it.")
 	for _, want := range []string{
 		"Its arguments are the keys below.\n",
-		`  You were given "Pull Request", in the <input> element of that name: hand in only the keys you change. Of its keys, "url", "report", "CI Run" may be left out; one you leave out keeps the value it has there.` + "\n",
+		`  You were given "Pull Request", in the <input> element of that name: hand in only the keys you change. Of its keys, "url", "report", "CI_Run" may be left out; one you leave out keeps the value it has there.` + "\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("contract lacks %q:\n%s", want, text)

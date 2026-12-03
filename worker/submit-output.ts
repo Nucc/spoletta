@@ -20,11 +20,13 @@ import { Type, type TSchema } from "typebox";
 import { fileProblems, output, toolDescription, typeProblems } from "./output-spec.ts";
 import type { Attribute, Bounds, Decision, OutputObject, Spec } from "./output-spec.ts";
 
-const fieldsSchema = (attributes: Attribute[], options: { description?: string } = {}): TSchema =>
-	Type.Object(Object.fromEntries(attributes.map((a) => [a.name, attributeSchema(a)])), {
-		...options,
-		additionalProperties: false,
-	});
+const fieldsSchema = (attributes: Attribute[], options: { description?: string; optional?: string[] } = {}): TSchema =>
+	Type.Object(
+		Object.fromEntries(
+			attributes.map((a) => [a.name, options.optional?.includes(a.name) ? Type.Optional(attributeSchema(a)) : attributeSchema(a)]),
+		),
+		{ description: options.description, additionalProperties: false },
+	);
 
 const bounds = (b: Bounds): Bounds => ({
 	...(b.minItems ? { minItems: b.minItems } : {}),
@@ -55,7 +57,7 @@ function attributeSchema(a: Attribute): TSchema {
 	return Type.Any({ description });
 }
 
-const objectSchema = (o: OutputObject) => fieldsSchema(o.attributes);
+const objectSchema = (o: OutputObject) => fieldsSchema(o.attributes, { optional: o.optional });
 
 const listSchema = (o: OutputObject) => Type.Array(objectSchema(o), bounds(o));
 

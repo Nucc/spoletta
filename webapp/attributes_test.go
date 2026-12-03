@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -484,5 +485,142 @@ func TestHasFile(t *testing.T) {
 func TestStepFilesDir(t *testing.T) {
 	if got, want := stepFilesDir(7, 42), filepath.Join(filesRoot, "runs", "7", "steps", "42"); got != want {
 		t.Errorf("stepFilesDir = %q, want %q", got, want)
+	}
+}
+
+// A pull request an agent moves on: it takes it and generates it, so what it
+// was given of it it may leave out, keeping those values, and a list, an
+// object it doesn't take or an attribute it wasn't given stays required.
+func givenPullRequest() (*runBoard, shapedObject) {
+	b := &runBoard{links: map[int64][]snapshotLink{
+		7: {{Process: 7, Object: 1, Direction: directionInput}, {Process: 7, Object: 1, Direction: directionOutput}, {Process: 7, Object: 2, Direction: directionOutput}},
+	}}
+	pr := shapedObject{id: 1, name: "Pull Request", fields: []field{
+		{name: "url", kind: "text"},
+		{name: "report", file: true},
+		{name: "CI Run", fields: []field{{name: "url"}, {name: "conclusion"}}},
+		{name: "review_comments"},
+	}}
+	return b, pr
+}
+
+func TestKeepGiven(t *testing.T) {
+	b, pr := givenPullRequest()
+	notes := shapedObject{id: 2, name: "Notes", fields: []field{{name: "text"}}}
+	given := runInput{Name: "Pull Request", State: "draft", Content: `{"url": "https://example.com/pull/1", "report": "/data/runs/1/steps/1/r.md", "CI Run": null, "stale": 1}`}
+	c := &outputContract{shaped: []shapedObject{pr, notes}}
+	c.keepGiven(b, 7, []runInput{given, {Name: "Notes", Content: `{"text": "n"}`}}, nil)
+	if got := c.shaped[0].kept(); !slices.Equal(got, []string{"url", "report", "CI Run"}) {
+		t.Errorf("kept %q, want what it was given of its attributes, in their order", got)
+	}
+	if c.shaped[0].givenIn != "input" {
+		t.Errorf("given in %q, want input", c.shaped[0].givenIn)
+	}
+	if c.shaped[1].given != nil {
+		t.Error("an object it doesn't take may be left out")
+	}
+	if s := c.spec(); !slices.Equal(s.Objects[0].Optional, []string{"url", "report", "CI Run"}) || s.Objects[1].Optional != nil {
+		t.Errorf("the spec's optional attributes are %q and %q", s.Objects[0].Optional, s.Objects[1].Optional)
+	}
+
+	// The work a reviewer sent back is what it was given last.
+	c = &outputContract{shaped: []shapedObject{pr}}
+	c.keepGiven(b, 7, []runInput{given}, &changeRequest{Reviewed: []runInput{{Name: "Pull Request", Content: `{"review_comments": "Fix it"}`}}})
+	if got := c.shaped[0].kept(); !slices.Equal(got, []string{"review_comments"}) || c.shaped[0].givenIn != "reviewed" {
+		t.Errorf("kept %q from %q, want the reviewed work's", got, c.shaped[0].givenIn)
+	}
+
+	for name, in := range map[string]runInput{
+		"a query's records":  {Name: "Pull Request", Role: inputRecords, Content: `{"url": "u"}`},
+		"what relates to it": {Name: "Pull Request", Role: inputRelated, Content: `{"url": "u"}`},
+		"not an object":      {Name: "Pull Request", Content: `["u"]`},
+		"none of its fields": {Name: "Pull Request", Content: `{"other": 1}`},
+		"another name":       {Name: "Pull request 2", Content: `{"url": "u"}`},
+	} {
+		c := &outputContract{shaped: []shapedObject{pr}}
+		c.keepGiven(b, 7, []runInput{in}, nil)
+		if c.shaped[0].given != nil {
+			t.Errorf("%s: given %v, want it handed in whole", name, c.shaped[0].given)
+		}
+	}
+	list := pr
+	list.many = true
+	data := shapedObject{id: 1, name: "Pull Request", data: true, fields: []field{{name: dataAttribute}}}
+	for name, o := range map[string]shapedObject{"a list": list, "an object without attributes": data} {
+		c := &outputContract{shaped: []shapedObject{o}}
+		c.keepGiven(b, 7, []runInput{{Name: "Pull Request", Content: `{"data": 1, "url": "u"}`}}, nil)
+		if c.shaped[0].given != nil {
+			t.Errorf("%s may be handed in in part", name)
+		}
+	}
+}
+
+// What an agent hands in of an object it was given: what it left out is
+// filled in as it was given, unchecked, so an earlier step's file goes on,
+// and what it handed in is checked as ever.
+func TestParseGiven(t *testing.T) {
+	b, pr := givenPullRequest()
+	files := t.TempDir()
+	if err := os.WriteFile(filepath.Join(files, "new.md"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &outputContract{shaped: []shapedObject{pr}, filesDir: files}
+	c.keepGiven(b, 7, []runInput{{Name: "Pull Request", Content: `{"url": "https://example.com/pull/1", "report": "/elsewhere/r.md", "CI Run": null}`}}, nil)
+
+	out, contents, err := c.parse(`{"CI Run": {"url": "https://ci/1", "conclusion": "failure"}, "review_comments": "Fix the tests"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"url":"https://example.com/pull/1","report":"/elsewhere/r.md","CI Run":{"url":"https://ci/1","conclusion":"failure"},"review_comments":"Fix the tests"}`
+	if squeezed(out) != squeezed(want) || squeezed(contents[1]) != squeezed(want) {
+		t.Errorf("parsed %s, want %s", out, want)
+	}
+	if out, _, err = c.parse(`{"url": "https://example.com/pull/2", "report": "new.md", "review_comments": ""}`); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"url":"https://example.com/pull/2","report":"` + filepath.Join(files, "new.md") + `","CI Run":null,"review_comments":""}`; squeezed(out) != squeezed(want) {
+		t.Errorf("parsed %s, want %s", out, want)
+	}
+
+	for reply, problem := range map[string]string{
+		`{"url": "u"}`:                                     `it lacks "review_comments"`,
+		`{"review_comments": "c", "extra": 1}`:             `it has keys not asked for: "extra"`,
+		`{"review_comments": "c", "url": 5}`:               `"url"`,
+		`{"review_comments": "c", "CI Run": {"url": "u"}}`: `"CI Run": it lacks "conclusion"`,
+		`{"review_comments": "c", "report": "gone.md"}`:    `"report"`,
+	} {
+		if _, _, err := c.parse(reply); err == nil || !strings.Contains(err.Error(), problem) {
+			t.Errorf("parse(%s) = %v, want an error naming %s", reply, err, problem)
+		}
+	}
+
+	// Several objects, and decisions, keep it too.
+	notes := shapedObject{id: 2, name: "Notes", fields: []field{{name: "text"}}}
+	c = &outputContract{shaped: []shapedObject{pr, notes}, decisions: []decidedObject{draftDecision(false)}}
+	c.keepGiven(b, 7, []runInput{{Name: "Pull Request", Content: `{"url": "u", "report": "/r.md", "CI Run": 1}`}}, nil)
+	if _, contents, _, err = c.parseDecisions(`{"output": {"Pull Request": {"review_comments": "c"}, "Notes": {"text": "t"}}, "decisions": {"Draft": {"state": "approved"}}}`); err != nil {
+		t.Fatal(err)
+	}
+	if got := squeezed(contents[1]); got != `{"url":"u","report":"/r.md","CIRun":1,"review_comments":"c"}` {
+		t.Errorf("parsed %s with decisions", got)
+	}
+}
+
+func TestWithContractGiven(t *testing.T) {
+	b, pr := givenPullRequest()
+	c := &outputContract{shaped: []shapedObject{pr}}
+	c.keepGiven(b, 7, []runInput{{Name: "Pull Request", Content: `{"url": "u", "report": "/r.md", "CI Run": null}`}}, nil)
+	text := c.withContract("Do it.")
+	for _, want := range []string{
+		"Its arguments are the keys below.\n",
+		`  You were given "Pull Request", in the <input> element of that name: hand in only the keys you change. Of its keys, "url", "report", "CI Run" may be left out; one you leave out keeps the value it has there.` + "\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("contract lacks %q:\n%s", want, text)
+		}
+	}
+	c.keepGiven(b, 7, []runInput{{Name: "Pull Request", Content: `{"url": "u", "report": "/r.md", "CI Run": null, "review_comments": ""}`}}, nil)
+	if text := c.withContract("Do it."); !strings.Contains(text, "hand in only the keys you change. Any key you leave out keeps the value it has there.\n") {
+		t.Errorf("contract doesn't say any key may be left out:\n%s", text)
 	}
 }

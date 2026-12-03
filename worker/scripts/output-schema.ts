@@ -197,6 +197,37 @@ const specs: Record<string, Spec> = {
 		decisions: [{ name: "Stuck", states: [], review: false }],
 		...nowhere,
 	},
+	"an object given": {
+		shape: "object",
+		objects: [
+			{
+				name: "Pull request",
+				many: false,
+				attributes: [
+					attr("url", { type: "text", description: "Where it is" }),
+					attr("report", { file: true }),
+					attr("ci", { attributes: [attr("url"), attr("conclusion", { type: "text" })] }),
+					attr("comments"),
+				],
+				optional: ["url", "report", "ci"],
+			},
+		],
+		...nowhere,
+	},
+	"an object given every attribute": {
+		shape: "object",
+		objects: [{ name: "Ticket", many: false, attributes: [attr("key", { type: "text" }), attr("summary")], optional: ["key", "summary"] }],
+		...nowhere,
+	},
+	"objects, one given, and decisions": {
+		shape: "objects",
+		objects: [
+			{ name: "Ticket", many: false, attributes: [attr("key"), attr("status", { type: "text" })], optional: ["key"] },
+			{ name: "Comments", many: true, attributes: [attr("body")] },
+		],
+		decisions: [review],
+		...nowhere,
+	},
 };
 
 // --- pi's schemas against the MCP server's.
@@ -352,6 +383,7 @@ async function driveServer() {
 		writeFileSync(join(dir, "outside.txt"), "not in the files directory\n");
 		await aList(dir, files);
 		await anObjectAndDecisions(dir, files);
+		await anObjectGiven(dir, files);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -502,6 +534,40 @@ async function anObjectAndDecisions(dir: string, files: string) {
 	const good = { output: { summary: "Fine" }, decisions: { "Pull request": { state: "changes requested", instructions: "Rename it" } } };
 	expect("a good call with decisions", said(await s.call(good)).isError, false);
 	expect("what it wrote with decisions", readFileSync(spec.resultFile, "utf8"), JSON.stringify(good));
+
+	const { code, left } = await s.close();
+	expect("how it exited when stdin ended", code, 0);
+	expect("what it wrote unasked", left, []);
+}
+
+// A pull request the agent was given: what it was given it with it may
+// leave out, a file and a part included, but not what it wasn't, and a
+// part it hands in is whole.
+async function anObjectGiven(dir: string, files: string) {
+	const spec: Spec = { ...specs["an object given"], filesDir: files, resultFile: join(dir, "given.json") };
+	const specFile = join(dir, "given-spec.json");
+	writeFileSync(specFile, JSON.stringify(spec));
+	const s = start(specFile);
+	await s.request("initialize", { protocolVersion: "2025-06-18", capabilities: {} });
+	s.notify("notifications/initialized");
+
+	expect("a call leaving out what it wasn't given", said(await s.call({ url: "https://example.com/1" })), {
+		lines: [`Pull request "comments" is required`],
+		isError: true,
+	});
+	expect("a call with a part not whole", said(await s.call({ comments: "c", ci: { url: "u" } })), {
+		lines: [`Pull request "ci" "conclusion" is required`],
+		isError: true,
+	});
+	expect("a call with a bad file given", said(await s.call({ comments: "c", report: "missing.md" })), {
+		lines: [`Pull request "report": missing.md doesn't exist`],
+		isError: true,
+	});
+	expect("a call leaving out what it was given", said(await s.call({ comments: "Fix the tests" })).isError, false);
+	expect("what it wrote leaving it out", readFileSync(spec.resultFile, "utf8"), JSON.stringify({ comments: "Fix the tests" }));
+	const whole = { url: "https://example.com/1", report: "report.md", ci: { url: "u", conclusion: "failure" }, comments: "c" };
+	expect("a call handing it in whole", said(await s.call(whole)).isError, false);
+	expect("what it wrote whole", readFileSync(spec.resultFile, "utf8"), JSON.stringify({ ...whole, report: resolve(files, "report.md") }));
 
 	const { code, left } = await s.close();
 	expect("how it exited when stdin ended", code, 0);

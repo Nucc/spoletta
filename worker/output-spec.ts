@@ -17,6 +17,11 @@
 // its pattern and a date or date and time as the call is checked, so the
 // agent fixes it there; the webapp checks them all again.
 //
+// An object the agent was given too, such as a record it moves on, need not
+// be handed in whole: the attributes it was given it with are optional, and
+// one it leaves out keeps the value it was given, which the webapp fills in.
+// Only the object's own attributes are: a part handed in is handed in whole.
+//
 // An agent deciding the state of objects hands in its output under output,
 // next to decisions: for each object it decides on, the state, one of those
 // listed, and maybe instructions for the process taking it in that state.
@@ -43,7 +48,14 @@ export type Attribute = Bounds & {
 	many?: boolean;
 	attributes?: Attribute[];
 };
-export type OutputObject = Bounds & { name: string; many: boolean; attributes: Attribute[] };
+export type OutputObject = Bounds & {
+	name: string;
+	many: boolean;
+	attributes: Attribute[];
+	// The attributes the agent was given it with, which it may leave out to
+	// keep the values it was given; none for an object it must hand in whole.
+	optional?: string[];
+};
 
 // An object whose state the agent decides; one it reviews keeps what it holds.
 export type Decision = { name: string; states: string[]; review: boolean };
@@ -126,15 +138,16 @@ export function typeProblems(spec: Spec, params: Record<string, unknown>): strin
 
 // Says what is wrong with each file attribute that doesn't name a file in
 // the files directory, at any depth, and makes the paths of those that do
-// absolute.
+// absolute. One the agent left out, keeping the file it was given, is fine.
 export function fileProblems(spec: Spec, params: Record<string, unknown>): string[] {
 	const root = realpathSync(spec.filesDir);
 	const problems: string[] = [];
-	const check = (attributes: Attribute[], items: unknown[], at: string, many: boolean) => {
+	const check = (attributes: Attribute[], items: unknown[], at: string, many: boolean, optional: string[] = []) => {
 		for (const a of attributes) {
 			items.forEach((item, i) => {
 				const where = `${at}${many ? ` item ${i + 1}` : ""} "${a.name}"`;
 				const value = (item as Record<string, unknown>)?.[a.name];
+				if (value === undefined && optional.includes(a.name)) return;
 				if (!a.file) {
 					if (a.attributes?.length && value !== undefined) {
 						check(a.attributes, a.many ? (Array.isArray(value) ? value : []) : [value], where, Boolean(a.many));
@@ -164,19 +177,20 @@ export function fileProblems(spec: Spec, params: Record<string, unknown>): strin
 			});
 		}
 	};
-	for (const [o, items] of parts(spec, params)) check(o.attributes, items, o.name, o.many);
+	for (const [o, items] of parts(spec, params)) check(o.attributes, items, o.name, o.many, o.optional);
 	return problems;
 }
 
 // The tool's parameters as plain JSON Schema, the same schema, key for key,
 // as submit-output.ts builds with typebox (toolParameters), each function
 // here standing for the one of the same name there: every property of an
-// object is required but a decision's instructions, an empty description is
-// left out, and a list's minItems is given only when above 0.
+// object is required but a decision's instructions and an object's optional
+// attributes, an empty description is left out, and a list's minItems is
+// given only when above 0.
 export type JSONSchema = { [key: string]: unknown };
 
-const fieldsSchema = (attributes: Attribute[], options: { description?: string } = {}): JSONSchema =>
-	objectOf(Object.fromEntries(attributes.map((a) => [a.name, attributeSchema(a)])), [], options.description);
+const fieldsSchema = (attributes: Attribute[], options: { description?: string; optional?: string[] } = {}): JSONSchema =>
+	objectOf(Object.fromEntries(attributes.map((a) => [a.name, attributeSchema(a)])), options.optional ?? [], options.description);
 
 // An object of the properties given, all of them required but those named
 // optional, and nothing else, in the order typebox writes its keys.
@@ -223,7 +237,7 @@ function attributeSchema(a: Attribute): JSONSchema {
 	return description ? { description } : {};
 }
 
-const objectSchema = (o: OutputObject) => fieldsSchema(o.attributes);
+const objectSchema = (o: OutputObject) => fieldsSchema(o.attributes, { optional: o.optional });
 
 const listSchema = (o: OutputObject) => arrayOf(objectSchema(o), o);
 

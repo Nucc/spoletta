@@ -1183,7 +1183,8 @@ The engine builds it as follows:
    <input name="Notes" role="affected">{"data":"…"}</input>
    ```
    `instrument` is a reference not to change. `affected` is the agent's to
-   change: what it hands in is the new version.
+   change: what it hands in is the new version, or for an object of
+   attributes only what it changes of it (section 5.2).
 4. For a revision, a change request:
    ```
    The reviewer "Critic" marked the work below as "weak". Act on it following their instructions.
@@ -1203,6 +1204,12 @@ definitions do that.
 
 - One generated object without attributes: `{"data": …}`.
 - One with attributes: `{"attr1": …, "attr2": …}`, exactly those keys.
+  An agent generating an object it takes too, such as a record it moves
+  on, hands in only the keys it changes: each attribute it was given a
+  value of may be left out and keeps that value (from the `<reviewed>`
+  work if a reviewer sent it back, else from the `<input>`), so it can't
+  mistype what it never meant to change. A part it hands in is whole. A
+  script still prints every key.
 - A list: a JSON array of those.
 - Several generated objects: one JSON object holding each of them under the
   object's name.

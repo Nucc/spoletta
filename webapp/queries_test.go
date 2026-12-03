@@ -137,15 +137,15 @@ func TestRecordsCutFrom(t *testing.T) {
 			t.Errorf("%+v: cutFrom = %q, want %q", c.in, got, c.want)
 		}
 	}
-	prompt := withInputs("Check it.", []runInput{{Name: "Ticket", Role: inputRecords, Content: `[{}]`, Matched: 12}, {Name: "Incoming", Content: `{}`}})
+	prompt := withInputs("Check it.", []runInput{{Name: "Ticket", Role: inputRecords, Content: `[{}]`, Matched: 12}, {Name: "Incoming", Content: `{}`}}, false)
 	if !strings.Contains(prompt, `<input name="Ticket" role="records" matched="12">`) || !strings.Contains(prompt, "One with a matched attribute") {
 		t.Errorf("the prompt doesn't say the records were cut:\n%s", prompt)
 	}
-	if prompt := withInputs("Check it.", []runInput{{Name: "Ticket", Role: inputRecords, Content: `[{}]`, Matched: 1}}); strings.Contains(prompt, "matched") {
+	if prompt := withInputs("Check it.", []runInput{{Name: "Ticket", Role: inputRecords, Content: `[{}]`, Matched: 1}}, false); strings.Contains(prompt, "matched") {
 		t.Errorf("the prompt says records were cut when none were:\n%s", prompt)
 	}
 	// What goes with an input through a reference says so.
-	prompt = withInputs("Review it.", []runInput{{Name: "Pull Request", Content: `{}`}, {Name: "Ticket", State: "open", Role: inputRelated, Content: `{}`}})
+	prompt = withInputs("Review it.", []runInput{{Name: "Pull Request", Content: `{}`}, {Name: "Ticket", State: "open", Role: inputRelated, Content: `{}`}}, false)
 	if !strings.Contains(prompt, `<input name="Ticket" state="open" role="related">`) || !strings.Contains(prompt, "goes with another input") {
 		t.Errorf("the prompt doesn't say the Ticket goes with another input:\n%s", prompt)
 	}

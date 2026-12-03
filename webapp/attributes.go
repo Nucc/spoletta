@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -384,6 +385,12 @@ func listAttributes(ctx context.Context, db *sql.DB, object, flow int64) (map[in
 // reviews, as a human process does: it keeps its content, so the output
 // holds no part of it; one it doesn't take it generates in the state it
 // decides.
+//
+// An agent generating an object it was given too, such as a record it moves
+// on, need not hand it in whole: each attribute it was given it with may be
+// left out, keeping the value it was given (keepGiven), so it can't mistype
+// what it never meant to change. Scripts, connectors and people hand in
+// every attribute.
 type outputContract struct {
 	shaped    []shapedObject
 	decisions []decidedObject
@@ -400,6 +407,13 @@ type shapedObject struct {
 	fields   []field
 	// The object has no fields, so it holds its value under data.
 	data bool
+	// What an agent was given of the object, by attribute, when it takes it
+	// too: each may be left out of what it hands in, keeping this value. Nil
+	// when it hands it in whole. See keepGiven.
+	given map[string]json.RawMessage
+	// Where it was given it, as the prompt names it: the input or the
+	// reviewed work of the object's name.
+	givenIn string
 }
 
 // An object a process decides the state of, and the states it decides between.
@@ -459,6 +473,9 @@ type specObject struct {
 	MinItems   int             `json:"minItems,omitempty"`
 	MaxItems   *int            `json:"maxItems,omitempty"`
 	Attributes []specAttribute `json:"attributes"`
+	// The attributes the agent was given it with, which it may leave out;
+	// a worker from before them asks for every one, which still passes.
+	Optional []string `json:"optional,omitempty"`
 }
 
 // An attribute, or an object the object is made of: a JSON object with
@@ -492,9 +509,68 @@ func (c *outputContract) spec() *outputSpec {
 		}
 	}
 	for _, o := range c.shaped {
-		s.Objects = append(s.Objects, specObject{Name: o.name, Many: o.many, MinItems: o.quantity.min, MaxItems: o.quantity.max, Attributes: c.specFields(o.fields)})
+		s.Objects = append(s.Objects, specObject{Name: o.name, Many: o.many, MinItems: o.quantity.min, MaxItems: o.quantity.max, Attributes: c.specFields(o.fields), Optional: o.kept()})
 	}
 	return s
+}
+
+// Lets an agent hand in only what it changes of each object it generates
+// and was given too: one object of attributes, neither a list nor a value
+// without any, that the process takes, as the step was given it, or as the
+// work a reviewer sent back holds it if the step is given that. Each of its
+// attributes the step was given a value of may be left out, keeping that
+// value; one it wasn't, such as an attribute added since, must be handed in.
+func (c *outputContract) keepGiven(b *runBoard, process int64, inputs []runInput, cr *changeRequest) {
+	for i := range c.shaped {
+		o := &c.shaped[i]
+		if o.many || o.data || !b.takes(process, o.id) {
+			continue
+		}
+		var content, in string
+		for _, input := range inputs {
+			if input.Name == o.name && input.Role != inputRecords && input.Role != inputRelated {
+				content, in = input.Content, "input"
+			}
+		}
+		if cr != nil {
+			for _, r := range cr.Reviewed {
+				if r.Name == o.name {
+					content, in = r.Content, "reviewed"
+				}
+			}
+		}
+		values, err := jsonObject(content)
+		if err != nil {
+			continue
+		}
+		given := map[string]json.RawMessage{}
+		for _, f := range o.fields {
+			if v, ok := values[f.name]; ok {
+				given[f.name] = v
+			}
+		}
+		if len(given) > 0 {
+			o.given, o.givenIn = given, in
+		}
+	}
+}
+
+// The names of the attributes the agent may leave out of the object, in
+// their order; none when it hands it in whole.
+func (o shapedObject) kept() []string {
+	var names []string
+	for _, f := range o.fields {
+		if _, ok := o.given[f.name]; ok {
+			names = append(names, f.name)
+		}
+	}
+	return names
+}
+
+// Whether the agent may leave out attributes of any object it hands in;
+// not without a contract.
+func (c *outputContract) keepsGiven() bool {
+	return c != nil && slices.ContainsFunc(c.shaped, func(o shapedObject) bool { return o.given != nil })
 }
 
 func (d decidedObject) stateNames() []string {
@@ -552,6 +628,11 @@ func (c *outputContract) withContract(prompt string) string {
 	b.WriteString("Hand in what you generate by calling the submit_output tool once, as your last action; a reply in text is not your result. ")
 	// With decisions, the output is one argument of two.
 	decides := len(c.decisions) > 0
+	// An object it was given it may hand in in part.
+	exactly := "exactly "
+	if c.keepsGiven() {
+		exactly = ""
+	}
 	switch {
 	case decides && len(c.shaped) == 0:
 		b.WriteString("Its argument is exactly decisions.\n")
@@ -561,9 +642,9 @@ func (c *outputContract) withContract(prompt string) string {
 	switch {
 	case len(c.shaped) == 0:
 	case len(c.shaped) > 1 && decides:
-		b.WriteString("a JSON object with one key per object below, each a JSON object with exactly that object's keys, or for a list an array of such objects, one per item.\n")
+		fmt.Fprintf(&b, "a JSON object with one key per object below, each a JSON object with %sthat object's keys, or for a list an array of such objects, one per item.\n", exactly)
 	case len(c.shaped) > 1:
-		b.WriteString("Its arguments hold one key per object below, each a JSON object with exactly that object's keys, or for a list an array of such objects, one per item.\n")
+		fmt.Fprintf(&b, "Its arguments hold one key per object below, each a JSON object with %sthat object's keys, or for a list an array of such objects, one per item.\n", exactly)
 	case c.shaped[0].many && decides:
 		b.WriteString("an array with one JSON object per item, each with exactly the keys below")
 		if c.shaped[0].quantity.min == 0 {
@@ -575,9 +656,9 @@ func (c *outputContract) withContract(prompt string) string {
 	case c.shaped[0].many:
 		b.WriteString("Its argument items is an array with one JSON object per item, each with exactly the keys below.\n")
 	case decides:
-		b.WriteString("a JSON object with exactly the keys below.\n")
+		fmt.Fprintf(&b, "a JSON object with %sthe keys below.\n", exactly)
 	default:
-		b.WriteString("Its arguments are exactly the keys below.\n")
+		fmt.Fprintf(&b, "Its arguments are %sthe keys below.\n", exactly)
 	}
 	for _, o := range c.shaped {
 		switch {
@@ -587,6 +668,17 @@ func (c *outputContract) withContract(prompt string) string {
 			fmt.Fprintf(&b, "\n%q:\n", o.name)
 		}
 		writeFields(&b, o.fields, "  ")
+		if o.given != nil {
+			left := "Any key you leave out keeps"
+			if kept := o.kept(); len(kept) < len(o.fields) {
+				quoted := make([]string, len(kept))
+				for i, k := range kept {
+					quoted[i] = quote(k)
+				}
+				left = "Of its keys, " + strings.Join(quoted, ", ") + " may be left out; one you leave out keeps"
+			}
+			fmt.Fprintf(&b, "  You were given %s, in the <%s> element of that name: hand in only the keys you change. %s the value it has there.\n", quote(o.name), o.givenIn, left)
+		}
 	}
 	if decides {
 		fmt.Fprintf(&b, "\n%s holds one key per object below, each a JSON object with %s, the state you decide the object is in, which must be one of those listed, and optionally %s, what the process taking it in that state is to do, such as what to change:\n",
@@ -796,8 +888,48 @@ func (c *outputContract) parse(reply string) (string, map[int64]string, error) {
 // The object's part of a reply, checked and with its fields in order: a
 // JSON object, or for a list a JSON array of them.
 func (c *outputContract) shapeObject(o shapedObject, s string) (string, error) {
+	if o.given != nil {
+		return c.shapeChanged(o, s)
+	}
 	out, err := c.shapeValue(field{name: o.name, many: o.many, quantity: o.quantity, fields: o.fields}, json.RawMessage(s), true)
 	return string(out), err
+}
+
+// An object an agent was given and handed in only what it changed of: the
+// keys it handed in checked, as any object's, and those it left out as it
+// was given them, unchecked, since a file it was given lies in an earlier
+// step's files directory, so the object goes on whole. A part handed in is
+// checked whole.
+func (c *outputContract) shapeChanged(o shapedObject, s string) (string, error) {
+	values, err := jsonObject(s)
+	if err != nil {
+		return "", err
+	}
+	present := maps.Clone(values)
+	for k, v := range o.given {
+		if _, ok := present[k]; !ok {
+			present[k] = v
+		}
+	}
+	keys := make([]string, len(o.fields))
+	for i, f := range o.fields {
+		keys[i] = f.name
+	}
+	if err := exactKeys(present, keys); err != nil {
+		return "", err
+	}
+	out := make([]json.RawMessage, len(o.fields))
+	for i, f := range o.fields {
+		v, ok := values[f.name]
+		if !ok {
+			out[i] = o.given[f.name]
+			continue
+		}
+		if out[i], err = c.shapeValue(f, v, false); err != nil {
+			return "", fmt.Errorf("%s: %w", quote(f.name), err)
+		}
+	}
+	return ordered(keys, out), nil
 }
 
 // A field's value, checked: for a list a JSON array of its items, each a

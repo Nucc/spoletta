@@ -255,6 +255,9 @@ func runAgentStep(ctx context.Context, db *sql.DB, workerURL string, mcp *mcpBro
 	run.Harness = settings.Harness
 	claude, modelFrom := run.Harness == harnessClaude, fromProcess
 	contract, msg := b.contractFor(id, true)
+	if contract != nil {
+		contract.keepGiven(b, id, inputs, cr)
+	}
 	run.TimeoutMS = settings.timeout().Milliseconds()
 	// The prompt couldn't tell apart two inputs of one name.
 	clash := inputClash(run.ProcessName, inputs)
@@ -294,7 +297,7 @@ func runAgentStep(ctx context.Context, db *sql.DB, workerURL string, mcp *mcpBro
 		run.Prompt = expanded
 		run.Workspace = ws.forProcess(settings)
 		run.DiskLimit = limitsIn(project).diskBytes()
-		run.Prompt = withChangeRequest(withInputs(withFlow(withCredentials(withWorkspace(run.Prompt, run.Workspace), creds), run.ProcessName, about), inputs), cr)
+		run.Prompt = withChangeRequest(withInputs(withFlow(withCredentials(withWorkspace(run.Prompt, run.Workspace), creds), run.ProcessName, about), inputs, contract.keepsGiven()), cr)
 	}
 
 	stepID, err := startStep(ctx, db, b, runID, id, stepActive, run.Prompt, inputs, cr)
@@ -589,8 +592,10 @@ func withFlow(prompt, process, about string) string {
 }
 
 // Appends each input object to the prompt, tagged with its name so the agent
-// can tell them apart and match them to the prompt's wording.
-func withInputs(prompt string, inputs []runInput) string {
+// can tell them apart and match them to the prompt's wording. In part, the
+// agent hands in only what it changes of what it was given (keepGiven), as
+// the output format says, so it isn't told to hand in a new version.
+func withInputs(prompt string, inputs []runInput, inPart bool) string {
 	if len(inputs) == 0 {
 		return prompt
 	}
@@ -604,7 +609,10 @@ func withInputs(prompt string, inputs []runInput) string {
 	if roles[inputInstrument] {
 		fmt.Fprintf(&b, " One whose role is %s is a reference to work with: use it, but don't change it.", inputInstrument)
 	}
-	if roles[inputAffected] {
+	switch {
+	case roles[inputAffected] && inPart:
+		fmt.Fprintf(&b, " One whose role is %s is yours to change: hand in what you change of it, as the output format below says.", inputAffected)
+	case roles[inputAffected]:
 		fmt.Fprintf(&b, " One whose role is %s is yours to change: what you hand in for it is its new version.", inputAffected)
 	}
 	if roles[inputRecords] {

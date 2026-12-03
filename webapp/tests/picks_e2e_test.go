@@ -280,6 +280,83 @@ func TestPickedRecordReviewed(t *testing.T) {
 	}
 }
 
+// An agent moving the picked Ticket on hands in only what it changes of it:
+// the attributes it was given are optional in its tool, one it leaves out
+// keeps the value it was given, so the record keeps what it never meant to
+// change, and a person's edit meanwhile stays. A script still hands in the
+// whole object.
+func TestPickedRecordHandedInPart(t *testing.T) {
+	parallel(t)
+	a := newApp(t)
+	s, f, ticket := pickTickets(a, "Triage tickets")
+	a.call("PUT", fmt.Sprintf("/api/objects/%d/pick", ticket.ID), map[string]any{"pick": map[string]any{"state": "open"}}, http.StatusNoContent, nil)
+	triage := a.newProcess(f.ID, map[string]any{"name": "Triage", "kind": kindAgent, "prompt": "Triage the ticket."})
+	a.input(triage.ID, ticket.ID)
+	a.link(map[string]any{"process": triage.ID, "object": ticket.ID, "direction": directionOutput, "state": pickState(t, ticket, "created")})
+	closing := a.newProcess(f.ID, map[string]any{"name": "Close", "kind": kindScript, "script": "close"})
+	a.link(map[string]any{"process": closing.ID, "object": ticket.ID, "direction": directionInput, "state": pickState(t, ticket, "created")})
+	a.link(map[string]any{"process": closing.ID, "object": ticket.ID, "direction": directionOutput, "state": pickState(t, ticket, "review")})
+	a.startAt(f.ID, triage.ID)
+	record := pickAdd(a, s.ID, "C-1", "open")
+
+	var mu sync.Mutex
+	var optional []string
+	var prompt string
+	release := make(chan struct{})
+	a.worker.onAgent("Triage", func(ctx context.Context, run agentRun) runResult {
+		mu.Lock()
+		optional, prompt = run.Output.Objects[0].Optional, run.Prompt
+		mu.Unlock()
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return submitted(map[string]string{"status": "triaged"})
+	})
+	a.worker.onScript("Close", func(context.Context, scriptRun) runResult {
+		return runResult{OK: true, Output: `{"status": "closed"}`}
+	})
+
+	// A person retitles it while the agent works.
+	rn := a.startRun(f.ID)
+	a.waitStep(rn.ID, "Triage", stepActive)
+	a.call("PUT", fmt.Sprintf("/api/structs/%d/records/%d", s.ID, record),
+		map[string]any{"content": map[string]string{"id": "C-1", "title": "Retitled", "status": ""}, "state": "open"}, http.StatusOK, nil)
+	close(release)
+	d := a.finish(rn.ID)
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(optional, ",") != "id,title,status" {
+		t.Errorf("the tool's optional attributes are %q, want every one it was given", optional)
+	}
+	for _, want := range []string{
+		`One whose role is affected is yours to change: hand in what you change of it, as the output format below says.`,
+		`You were given "Ticket", in the <input> element of that name: hand in only the keys you change. Any key you leave out keeps the value it has there.`,
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the prompt doesn't say it may hand in only what it changes:\n%s", prompt)
+		}
+	}
+	if strings.Contains(prompt, "new version") {
+		t.Errorf("the prompt still asks for the Ticket's new version:\n%s", prompt)
+	}
+	triaged := onlyStep(t, d, "Triage")
+	var out map[string]string
+	if err := json.Unmarshal([]byte(triaged.Output), &out); triaged.Status != stepDone || err != nil || out["id"] != "C-1" || out["title"] != "Ticket C-1" || out["status"] != "triaged" {
+		t.Errorf("Triage %s handed on %s, want the whole ticket as it was given, triaged", triaged.Status, triaged.Output)
+	}
+	closed := onlyStep(t, d, "Close")
+	if d.Status != runFailed || closed.Status != stepError || !strings.Contains(closed.Error, `it lacks "id", "title"`) {
+		t.Errorf("run %s, Close %s %q; want a script handing in part of the ticket refused", d.Status, closed.Status, closed.Error)
+	}
+	var c1 map[string]string
+	r := sharedRecords(a, s.ID)["C-1"]
+	json.Unmarshal(r.Content, &c1)
+	if r.State != "created" || c1["id"] != "C-1" || c1["title"] != "Retitled" || c1["status"] != "triaged" {
+		t.Errorf("C-1 = %s in %s, want it created, triaged and as the person retitled it", r.Content, r.State)
+	}
+}
+
 // Runs of two flows picking the same open tickets, started all at once,
 // each take a ticket of their own, and once every ticket is held the next
 // run isn't started.

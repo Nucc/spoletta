@@ -25,14 +25,14 @@ func TestWithFlow(t *testing.T) {
 // Inputs are tagged with their name, state and role; consumed is the
 // default role and isn't written, and only the roles present are explained.
 func TestWithInputs(t *testing.T) {
-	if got := withInputs("Do it.", nil); got != "Do it." {
+	if got := withInputs("Do it.", nil, false); got != "Do it." {
 		t.Errorf("withInputs without inputs = %q", got)
 	}
 	got := withInputs("Do it.", []runInput{
 		{Name: `A "quoted" <name>`, Content: "a"},
 		{Name: "Spec", State: "approved & signed", Content: "s", Role: inputInstrument},
 		{Name: "Draft", Content: "d", Role: inputConsumed},
-	})
+	}, false)
 	for _, want := range []string{
 		"Do it.\n\nYour inputs follow, one <input> element per object.",
 		"\n<input name=\"A &#34;quoted&#34; &lt;name&gt;\">\na\n</input>\n",
@@ -47,9 +47,17 @@ func TestWithInputs(t *testing.T) {
 	if strings.Contains(got, "role is affected") {
 		t.Errorf("withInputs explains the affected role with no affected input: %q", got)
 	}
-	got = withInputs("", []runInput{{Name: "Code", Content: "c", Role: inputAffected}})
-	if !strings.Contains(got, "role is affected is yours to change") || strings.Contains(got, "role is instrument") {
+	got = withInputs("", []runInput{{Name: "Code", Content: "c", Role: inputAffected}}, false)
+	if !strings.Contains(got, "role is affected is yours to change: what you hand in for it is its new version.") || strings.Contains(got, "role is instrument") {
 		t.Errorf("withInputs with an affected input = %q", got)
+	}
+	// Handing in only what it changes, it isn't told to hand in a new version.
+	got = withInputs("", []runInput{{Name: "Code", Content: "c", Role: inputAffected}}, true)
+	if !strings.Contains(got, "role is affected is yours to change: hand in what you change of it, as the output format below says.") || strings.Contains(got, "new version") {
+		t.Errorf("withInputs with an affected input handed in in part = %q", got)
+	}
+	if (*outputContract)(nil).keepsGiven() {
+		t.Error("no contract keeps what was given")
 	}
 }
 

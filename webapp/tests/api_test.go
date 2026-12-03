@@ -793,6 +793,8 @@ type specObject struct {
 	MinItems   int             `json:"minItems,omitempty"`
 	MaxItems   *int            `json:"maxItems,omitempty"`
 	Attributes []specAttribute `json:"attributes"`
+	// The attributes the agent was given it with, which it may leave out.
+	Optional []string `json:"optional,omitempty"`
 }
 
 // The start node is a board's single UML initial node. It points at no more

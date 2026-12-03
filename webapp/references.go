@@ -465,6 +465,105 @@ func refusedOutputs(ctx context.Context, tx *sql.Tx, b *runBoard, stepID int64) 
 	return nil
 }
 
+// Tells an agent what each attribute it hands in referring to records
+// holds, which its name and definition may not say: models given a pull
+// request whose url is its key, and asked for a review's pull_request, wrote
+// owner/repo#16599 or the whole pull request, and the step's write was
+// refused (danglingIn). Each is told the struct it names a record of and the
+// unique attribute it names it by, and for each record of that struct the
+// step was given on its own, not as a query's list, the value it holds
+// there, which the agent can copy. A struct of another project, which
+// nothing here reaches, isn't described: the write is refused anyway.
+func (c *outputContract) describeRefs(ctx context.Context, db rowQuerier, b *runBoard, inputs []runInput) error {
+	if c == nil {
+		return nil
+	}
+	var stores []int64
+	var collect func([]field)
+	collect = func(fs []field) {
+		for _, f := range fs {
+			if f.ref != 0 && !slices.Contains(stores, f.ref) {
+				stores = append(stores, f.ref)
+			}
+			collect(f.fields)
+		}
+	}
+	for _, o := range c.shaped {
+		collect(o.fields)
+	}
+	for _, store := range stores {
+		w, err := refWords(ctx, db, b, store, inputs)
+		if err != nil {
+			return err
+		}
+		if w == "" {
+			continue
+		}
+		if c.refs == nil {
+			c.refs = map[int64]string{}
+		}
+		c.refs[store] = w
+	}
+	return nil
+}
+
+// What an attribute referring to store's records holds, as an agent is told
+// it: Names a "Pull Request" record by its "url": that value alone, ... The
+// "Pull Request" you were given holds "https://…" as its "url". Empty for a
+// struct gone, or of another project than the board's run.
+func refWords(ctx context.Context, db rowQuerier, b *runBoard, store int64, inputs []runInput) (string, error) {
+	var name string
+	var project int64
+	err := db.QueryRowContext(ctx, "SELECT name, project_id FROM objects WHERE id = ?", store).Scan(&name, &project)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if b.project != 0 && project != b.project {
+		return "", nil
+	}
+	attrs, err := uniqueAttributes(ctx, db, store)
+	if err != nil {
+		return "", err
+	}
+	by := "its unique value"
+	if len(attrs) > 0 {
+		quoted := make([]string, len(attrs))
+		for i, a := range attrs {
+			quoted[i] = quote(a.Name)
+		}
+		by = "its " + list(quoted, "or")
+	}
+	var w strings.Builder
+	fmt.Fprintf(&w, "Names a %s record by %s: that value alone, exactly as the record holds it, or a JSON array of them for several; empty for none.", quote(name), by)
+
+	// The records of the struct the step was given, each under the name of
+	// its object on the board, one object of fields each.
+	names := map[string]bool{}
+	for _, o := range b.Objects {
+		if o.Store != nil && *o.Store == store {
+			names[o.Name] = true
+		}
+	}
+	for _, in := range inputs {
+		if !names[in.Name] || in.Role == inputRecords {
+			continue
+		}
+		if _, err := jsonObject(in.Content); err != nil {
+			continue
+		}
+		for _, a := range attrs {
+			if v := refValue(in.Content, a.Name); v != "" {
+				fmt.Fprintf(&w, " The %s you were given holds %s as its %s.", quote(in.Name), quote(v), quote(a.Name))
+				break
+			}
+		}
+	}
+	return w.String(), nil
+}
+
 // Why what a run in project is given can't be, if a reference in it names
 // no record.
 func refusedGiven(ctx context.Context, db rowQuerier, project int64, s snapshot, in []givenObject, given map[int64]value) (string, error) {

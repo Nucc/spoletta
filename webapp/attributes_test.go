@@ -257,6 +257,39 @@ func TestSpecFileDescription(t *testing.T) {
 	}
 }
 
+// An attribute referring to records is described by what the step works
+// out it holds, before its definition, in the prompt and the tool alike,
+// at any depth; one without words, such as of a struct gone, by its
+// definition alone.
+func TestReferenceDescription(t *testing.T) {
+	words := `Names a "Pull Request" record by its "url": that value alone, exactly as the record holds it, or a JSON array of them for several; empty for none.`
+	c := &outputContract{refs: map[int64]string{9: words}, shaped: []shapedObject{{id: 1, name: "Review", fields: []field{
+		{name: "pull_request", ref: 9},
+		{name: "comment", definition: "What to change"},
+		{name: "Thread", fields: []field{{name: "about", definition: "The one it answers", ref: 9}, {name: "gone", definition: "Kept", ref: 4}}},
+	}}}}
+	as := c.spec().Objects[0].Attributes
+	if as[0].Description != words {
+		t.Errorf("pull_request's description = %q", as[0].Description)
+	}
+	if as[1].Description != "What to change" {
+		t.Errorf("comment's description = %q", as[1].Description)
+	}
+	if inner := as[2].Attributes; inner[0].Description != words+" The one it answers" || inner[1].Description != "Kept" {
+		t.Errorf("the thread's descriptions = %q, %q", inner[0].Description, inner[1].Description)
+	}
+	text := c.withContract("Do it.")
+	for _, want := range []string{
+		`- "pull_request": names a "Pull Request" record by its "url": that value alone`,
+		`    - "about": names a "Pull Request" record by its "url": that value alone, exactly as the record holds it, or a JSON array of them for several; empty for none. The one it answers`,
+		`    - "gone": Kept`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("contract lacks %q:\n%s", want, text)
+		}
+	}
+}
+
 func TestWithContractShapes(t *testing.T) {
 	ticket := ticketObject()
 	tickets := ticketObject()

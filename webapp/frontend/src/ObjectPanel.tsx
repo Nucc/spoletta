@@ -807,7 +807,8 @@ function AttributeRow({
           {/* Open, the definition shows in full beneath instead. */}
           {!open && (
             <span className={described ? 'attribute-summary-definition' : 'attribute-summary-definition empty'}>
-              {described || 'No definition; agents go by its name'}
+              {/* An agent handing in a reference is told what it holds. */}
+              {described || (attribute.ref ? 'No definition; agents are told it names a record by its unique value' : 'No definition; agents go by its name')}
             </span>
           )}
         </button>

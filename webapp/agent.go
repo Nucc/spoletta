@@ -257,6 +257,9 @@ func runAgentStep(ctx context.Context, db *sql.DB, workerURL string, mcp *mcpBro
 	contract, msg := b.contractFor(id, true)
 	if contract != nil {
 		contract.keepGiven(b, id, inputs, cr)
+		if err := contract.describeRefs(ctx, db, b, inputs); err != nil {
+			return res, err
+		}
 	}
 	run.TimeoutMS = settings.timeout().Milliseconds()
 	// The prompt couldn't tell apart two inputs of one name.

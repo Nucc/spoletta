@@ -398,6 +398,9 @@ type outputContract struct {
 	// The step's files directory, which file attributes must point inside;
 	// empty to leave them unchecked.
 	filesDir string
+	// What the agent is told an attribute referring to records holds, by
+	// the struct's object it refers to; see describeRefs.
+	refs map[int64]string
 }
 
 type shapedObject struct {
@@ -589,6 +592,9 @@ func (c *outputContract) specFields(fs []field) []specAttribute {
 		if f.file {
 			desc = strings.TrimSpace("The path of a file you wrote in " + c.filesDir + ". " + desc)
 		}
+		if w := c.refs[f.ref]; f.ref != 0 && w != "" {
+			desc = strings.TrimSpace(w + " " + desc)
+		}
 		sa := specAttribute{Name: f.name, Description: desc, File: f.file, Type: f.kind, Many: f.many, MinItems: f.quantity.min, MaxItems: f.quantity.max, Attributes: c.specFields(f.fields)}
 		if w := typeWords(f.kind, f.pattern); w != "" {
 			sa.Description = strings.TrimSpace(strings.ToUpper(w[:1]) + w[1:] + ". " + desc)
@@ -674,7 +680,7 @@ func (c *outputContract) withContract(prompt string) string {
 		default:
 			fmt.Fprintf(&b, "\n%s:\n", name)
 		}
-		writeFields(&b, o.fields, "  ")
+		c.writeFields(&b, o.fields, "  ")
 		if o.given != nil {
 			left := "Any key you leave out keeps"
 			if kept := o.kept(); len(kept) < len(o.fields) {
@@ -713,13 +719,16 @@ func (c *outputContract) withContract(prompt string) string {
 }
 
 // Each field, and the keys of a field holding an object, indented below it.
-func writeFields(b *strings.Builder, fs []field, indent string) {
+func (c *outputContract) writeFields(b *strings.Builder, fs []field, indent string) {
 	keys := toolKeys(len(fs), func(i int) string { return fs[i].name })
 	for i, f := range fs {
 		key := keyFor(f.name, keys[i])
 		def := strings.TrimSpace(f.definition)
 		if f.file {
 			def = strings.TrimSpace("the path of a file you wrote. " + def)
+		}
+		if w := c.refs[f.ref]; f.ref != 0 && w != "" {
+			def = strings.TrimSpace(strings.ToLower(w[:1]) + w[1:] + " " + def)
 		}
 		if w := typeWords(f.kind, f.pattern); w != "" {
 			def = strings.TrimSpace(w + ". " + def)
@@ -737,7 +746,7 @@ func writeFields(b *strings.Builder, fs []field, indent string) {
 		} else {
 			fmt.Fprintf(b, "%s- %s: %s\n", indent, key, strings.ReplaceAll(def, "\n", "\n"+indent+"  "))
 		}
-		writeFields(b, f.fields, indent+"  ")
+		c.writeFields(b, f.fields, indent+"  ")
 	}
 }
 

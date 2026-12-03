@@ -685,7 +685,11 @@ repositories:
     list of them (`ticket: [PROJ-12, PROJ-14]`), each of which must name a
     record; a run follows only a reference naming one. A record
     naming a value no Ticket record holds isn't written: the step writing it
-    fails, a person's edit is refused; an empty value refers to nothing. A
+    fails, a person's edit is refused; an empty value refers to nothing. An
+    agent yielding such an attribute is told which struct it names a record
+    of, by which unique attribute, and the value there of each record of
+    that struct it was given on its own (`The "Pull Request" you were given
+    holds "https://…" as its "url"`), so its definition needn't say so. A
     reference isn't `unique` too. A record's dialog lists the records
     referring to it, and the Records page links each reference to its
     record. The Records page's search reaches through it:

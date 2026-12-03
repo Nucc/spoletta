@@ -637,3 +637,64 @@ func TestRelatedObjectsGoTogether(t *testing.T) {
 		t.Errorf("Fix, on PR-2, was given the Ticket %q, want T-2", got["Ticket"])
 	}
 }
+
+// An agent handing in a review whose pull_request refers to a Pull Request
+// record, with no definition to say what it holds, is told in its prompt
+// and its tool which struct it names a record of, by which unique
+// attribute, and the value the pull request it was given holds there, under
+// the name its copy has of its own; so it hands in that url, and the
+// review is kept.
+func TestAgentToldWhatReferenceHolds(t *testing.T) {
+	parallel(t)
+	a := newApp(t)
+	var prs structFlow
+	a.call("POST", "/api/flows", map[string]any{"name": "Pull Request", "struct": true}, http.StatusCreated, &prs)
+	prRoot := modObjects(a, prs.ID)[0]
+	a.call("POST", fmt.Sprintf("/api/objects/%d/attributes", prRoot.ID), map[string]any{"name": "url", "unique": true}, http.StatusCreated, nil)
+	a.call("POST", fmt.Sprintf("/api/objects/%d/attributes", prRoot.ID), map[string]any{"name": "title"}, http.StatusCreated, nil)
+	a.newState(prRoot.ID, "ci_passed")
+	a.call("PATCH", fmt.Sprintf("/api/objects/%d", prRoot.ID), map[string]any{"shared": true}, http.StatusOK, nil)
+	url := "https://github.com/acme/app/pull/7"
+	a.call("POST", fmt.Sprintf("/api/structs/%d/records", prs.ID),
+		map[string]any{"content": map[string]string{"url": url, "title": "Scale on queue depth"}, "state": "ci_passed"}, http.StatusCreated, nil)
+
+	f := a.newFlow("Review pull requests")
+	pr := recordCopy(a, prs, f.ID, nil)
+	a.call("PATCH", fmt.Sprintf("/api/objects/%d", pr.ID), map[string]any{"name": "Under Review"}, http.StatusOK, nil)
+	a.call("PUT", fmt.Sprintf("/api/objects/%d/pick", pr.ID), map[string]any{"pick": map[string]any{"state": "ci_passed", "oldest": true}}, http.StatusNoContent, nil)
+	review := a.newObject(f.ID, "Review Comment")
+	a.call("POST", fmt.Sprintf("/api/objects/%d/attributes", review.ID), map[string]any{"name": "pull_request", "ref": prRoot.ID}, http.StatusCreated, nil)
+	a.call("POST", fmt.Sprintf("/api/objects/%d/attributes", review.ID), map[string]any{"name": "comment", "definition": "What to change"}, http.StatusCreated, nil)
+	a.call("PATCH", fmt.Sprintf("/api/objects/%d", review.ID), map[string]any{"end": true}, http.StatusOK, nil)
+	p := a.agent(f.ID, "Review", "Review the pull request.")
+	a.link(map[string]any{"process": p.ID, "object": pr.ID, "direction": directionInput, "role": "instrument"})
+	a.output(p.ID, review.ID)
+	a.startAt(f.ID, p.ID)
+
+	got := make(chan agentRun, 1)
+	a.worker.onAgent("Review", func(_ context.Context, run agentRun) runResult {
+		got <- run
+		var named string
+		const given = `"Under Review" you were given holds "`
+		if i := strings.Index(run.Prompt, given); i >= 0 {
+			named, _, _ = strings.Cut(run.Prompt[i+len(given):], `"`)
+		}
+		return submitted(map[string]string{"pull_request": named, "comment": "Looks fine"})
+	})
+	d := a.finish(a.startRun(f.ID).ID)
+	if d.Status != runDone {
+		t.Fatalf("the run ended %s: %s", d.Status, describeSteps(d))
+	}
+	run := receive(t, got, "Review's step")
+	words := `names a "Pull Request" record by its "url": that value alone, exactly as the record holds it, or a JSON array of them for several; empty for none. The "Under Review" you were given holds "` + url + `" as its "url".`
+	if !strings.Contains(run.Prompt, `- "pull_request": `+words+"\n") {
+		t.Errorf("the prompt doesn't say what pull_request holds:\n%s", run.Prompt)
+	}
+	if !strings.Contains(run.Prompt, `- "comment": What to change`+"\n") {
+		t.Errorf("the prompt changed what comment holds:\n%s", run.Prompt)
+	}
+	attrs := run.Output.Objects[0].Attributes
+	if i := slices.IndexFunc(attrs, func(s specAttribute) bool { return s.Name == "pull_request" }); i < 0 || attrs[i].Description != "N"+words[1:] {
+		t.Errorf("the tool's attributes %+v don't say what pull_request holds", attrs)
+	}
+}

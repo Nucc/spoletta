@@ -120,6 +120,9 @@ type field struct {
 	// An attribute's type, and for text its pattern; see attribute_types.go.
 	kind    string
 	pattern string
+	// The shared struct's object whose records an attribute refers to, by
+	// their unique value; 0 for none. See references.go.
+	ref int64
 	// An owned object: a list of its items, each holding fields, as many
 	// as quantity says.
 	many     bool
@@ -182,7 +185,11 @@ func (s structure) fieldsOf(id int64, seen map[int64]bool) ([]field, error) {
 		fs = append(fs, inherited...)
 	}
 	for _, a := range o.attrs {
-		fs = append(fs, field{name: a.Name, definition: a.Definition, file: a.File, kind: a.Type, pattern: a.Pattern})
+		f := field{name: a.Name, definition: a.Definition, file: a.File, kind: a.Type, pattern: a.Pattern}
+		if a.Ref != nil {
+			f.ref = *a.Ref
+		}
+		fs = append(fs, f)
 	}
 	for _, c := range s.owned(id) {
 		inner, err := s.fieldsOf(c.id, seen)

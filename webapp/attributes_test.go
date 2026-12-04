@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -288,6 +289,60 @@ func TestReferenceDescription(t *testing.T) {
 			t.Errorf("contract lacks %q:\n%s", want, text)
 		}
 	}
+}
+
+// An attribute referring to records handed in as a string spelling out a
+// JSON array of values holds that array, at any depth, so each names its
+// record; any other string, and any attribute not referring to records,
+// holds what was handed in.
+func TestReferencesWrittenAsString(t *testing.T) {
+	c := &outputContract{shaped: []shapedObject{{id: 1, name: "Review", fields: []field{
+		{name: "pull_request", ref: 9},
+		{name: "comment"},
+		{name: "Thread", fields: []field{{name: "about", ref: 9}}},
+	}}}}
+	for _, tc := range []struct{ name, in, want string }{
+		{"an array of one", `"[\"https://github.com/acme/app/pull/7\"]"`, `["https://github.com/acme/app/pull/7"]`},
+		{"an array of several", `" [\"PR-1\", 2] "`, `["PR-1",2]`},
+		{"an empty array", `"[]"`, `[]`},
+		{"one value", `"https://github.com/acme/app/pull/7"`, `"https://github.com/acme/app/pull/7"`},
+		{"an array already", `["PR-1"]`, `["PR-1"]`},
+		{"an array of objects", `"[{\"url\":\"PR-1\"}]"`, `"[{\"url\":\"PR-1\"}]"`},
+		{"an array of nulls", `"[null]"`, `"[null]"`},
+		{"text after the array", `"[\"PR-1\"] and more"`, `"[\"PR-1\"] and more"`},
+	} {
+		reply := `{"pull_request": ` + tc.in + `, "comment": "[\"left\"]", "Thread": {"about": ` + tc.in + `}}`
+		out, _, err := c.parse(reply)
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		var got struct {
+			PullRequest json.RawMessage `json:"pull_request"`
+			Comment     string          `json:"comment"`
+			Thread      struct {
+				About json.RawMessage `json:"about"`
+			}
+		}
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if compactJSON(got.PullRequest) != tc.want || compactJSON(got.Thread.About) != tc.want {
+			t.Errorf("%s: pull_request = %s, about = %s, want %s", tc.name, got.PullRequest, got.Thread.About, tc.want)
+		}
+		if got.Comment != `["left"]` {
+			t.Errorf("%s: comment = %q, want the string handed in", tc.name, got.Comment)
+		}
+	}
+}
+
+// JSON without the whitespace between its tokens.
+func compactJSON(v json.RawMessage) string {
+	var b bytes.Buffer
+	if err := json.Compact(&b, v); err != nil {
+		return string(v)
+	}
+	return b.String()
 }
 
 func TestWithContractShapes(t *testing.T) {

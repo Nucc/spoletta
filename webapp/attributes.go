@@ -1043,6 +1043,9 @@ func (c *outputContract) shapeItem(f field, v json.RawMessage, whole bool) (json
 		out, err := c.shape(fields, f.fields)
 		return json.RawMessage(out), err
 	default:
+		if f.ref != 0 {
+			v = unquotedRefs(v)
+		}
 		if err := checkTyped(f.kind, f.pattern, v); err != nil {
 			return nil, err
 		}

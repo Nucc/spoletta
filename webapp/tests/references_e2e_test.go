@@ -647,6 +647,69 @@ func TestRelatedObjectsGoTogether(t *testing.T) {
 func TestAgentToldWhatReferenceHolds(t *testing.T) {
 	parallel(t)
 	a := newApp(t)
+	f, url := reviewOfPullRequest(a)
+
+	got := make(chan agentRun, 1)
+	a.worker.onAgent("Review", func(_ context.Context, run agentRun) runResult {
+		got <- run
+		var named string
+		const given = `"Under Review" you were given holds "`
+		if i := strings.Index(run.Prompt, given); i >= 0 {
+			named, _, _ = strings.Cut(run.Prompt[i+len(given):], `"`)
+		}
+		return submitted(map[string]string{"pull_request": named, "comment": "Looks fine"})
+	})
+	d := a.finish(a.startRun(f).ID)
+	if d.Status != runDone {
+		t.Fatalf("the run ended %s: %s", d.Status, describeSteps(d))
+	}
+	run := receive(t, got, "Review's step")
+	words := `names a "Pull Request" record by its "url": that value alone, exactly as the record holds it, or a JSON array of them for several; empty for none. The "Under Review" you were given holds "` + url + `" as its "url".`
+	if !strings.Contains(run.Prompt, `- "pull_request": `+words+"\n") {
+		t.Errorf("the prompt doesn't say what pull_request holds:\n%s", run.Prompt)
+	}
+	if !strings.Contains(run.Prompt, `- "comment": What to change`+"\n") {
+		t.Errorf("the prompt changed what comment holds:\n%s", run.Prompt)
+	}
+	attrs := run.Output.Objects[0].Attributes
+	if i := slices.IndexFunc(attrs, func(s specAttribute) bool { return s.Name == "pull_request" }); i < 0 || attrs[i].Description != "N"+words[1:] {
+		t.Errorf("the tool's attributes %+v don't say what pull_request holds", attrs)
+	}
+}
+
+// An agent handing in pull_request as a string spelling out a JSON array of
+// the url, as a model did, hands in the array: the review is kept, naming
+// the pull request, rather than its step failing because no record holds
+// the string.
+func TestAgentReferenceWrittenAsString(t *testing.T) {
+	parallel(t)
+	a := newApp(t)
+	f, url := reviewOfPullRequest(a)
+	a.worker.onAgent("Review", func(context.Context, agentRun) runResult {
+		list, _ := json.Marshal([]string{url})
+		return submitted(map[string]string{"pull_request": string(list), "comment": "Looks fine"})
+	})
+	d := a.finish(a.startRun(f).ID)
+	if d.Status != runDone {
+		t.Fatalf("the run ended %s: %s", d.Status, describeSteps(d))
+	}
+	i := slices.IndexFunc(d.Steps, func(s step) bool { return s.ProcessName == "Review" })
+	if i < 0 {
+		t.Fatalf("no step of Review: %s", describeSteps(d))
+	}
+	var review struct {
+		PullRequest []string `json:"pull_request"`
+	}
+	if err := json.Unmarshal([]byte(d.Steps[i].Output), &review); err != nil || !slices.Equal(review.PullRequest, []string{url}) {
+		t.Errorf("the review holds %s, not pull_request [%q] (%v)", d.Steps[i].Output, url, err)
+	}
+}
+
+// A flow whose agent Review takes the Pull Request record its run picks,
+// under a name of its own, Under Review, and hands in a Review Comment whose
+// pull_request refers to Pull Request records, with no definition to say
+// what it holds; and the url of the one record there is.
+func reviewOfPullRequest(a *app) (int64, string) {
 	var prs structFlow
 	a.call("POST", "/api/flows", map[string]any{"name": "Pull Request", "struct": true}, http.StatusCreated, &prs)
 	prRoot := modObjects(a, prs.ID)[0]
@@ -670,31 +733,5 @@ func TestAgentToldWhatReferenceHolds(t *testing.T) {
 	a.link(map[string]any{"process": p.ID, "object": pr.ID, "direction": directionInput, "role": "instrument"})
 	a.output(p.ID, review.ID)
 	a.startAt(f.ID, p.ID)
-
-	got := make(chan agentRun, 1)
-	a.worker.onAgent("Review", func(_ context.Context, run agentRun) runResult {
-		got <- run
-		var named string
-		const given = `"Under Review" you were given holds "`
-		if i := strings.Index(run.Prompt, given); i >= 0 {
-			named, _, _ = strings.Cut(run.Prompt[i+len(given):], `"`)
-		}
-		return submitted(map[string]string{"pull_request": named, "comment": "Looks fine"})
-	})
-	d := a.finish(a.startRun(f.ID).ID)
-	if d.Status != runDone {
-		t.Fatalf("the run ended %s: %s", d.Status, describeSteps(d))
-	}
-	run := receive(t, got, "Review's step")
-	words := `names a "Pull Request" record by its "url": that value alone, exactly as the record holds it, or a JSON array of them for several; empty for none. The "Under Review" you were given holds "` + url + `" as its "url".`
-	if !strings.Contains(run.Prompt, `- "pull_request": `+words+"\n") {
-		t.Errorf("the prompt doesn't say what pull_request holds:\n%s", run.Prompt)
-	}
-	if !strings.Contains(run.Prompt, `- "comment": What to change`+"\n") {
-		t.Errorf("the prompt changed what comment holds:\n%s", run.Prompt)
-	}
-	attrs := run.Output.Objects[0].Attributes
-	if i := slices.IndexFunc(attrs, func(s specAttribute) bool { return s.Name == "pull_request" }); i < 0 || attrs[i].Description != "N"+words[1:] {
-		t.Errorf("the tool's attributes %+v don't say what pull_request holds", attrs)
-	}
+	return f.ID, url
 }

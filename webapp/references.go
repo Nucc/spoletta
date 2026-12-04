@@ -273,6 +273,31 @@ func refValues(content, field string) []string {
 	return out
 }
 
+// What an attribute referring to records holds as handed in, with a JSON
+// array of values written as a string made the array it spells out. Such
+// an attribute has no type, so an agent's tool can't say it takes an array
+// rather than a string, and models told it holds one value "or a JSON array
+// of them for several" have handed in "[\"https://…/pull/7\"]", which as
+// one value names no record, so the step's write was refused (danglingIn).
+// Anything else, a string holding one value among them, is as handed in.
+func unquotedRefs(v json.RawMessage) json.RawMessage {
+	var s string
+	if json.Unmarshal(v, &s) != nil {
+		return v
+	}
+	s = strings.TrimSpace(s)
+	items, err := jsonArray(s)
+	if err != nil {
+		return v
+	}
+	for _, item := range items {
+		if _, ok := jsonNumber(item); !ok && (item[0] != '"' || json.Unmarshal(item, new(string)) != nil) {
+			return v
+		}
+	}
+	return json.RawMessage(indentJSON(s))
+}
+
 // The record of store a reference names: the one holding value as one of
 // its unique values; 0 if none does.
 func referredRecord(ctx context.Context, db rowQuerier, store int64, value string, lock bool) (int64, error) {

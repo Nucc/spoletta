@@ -6,10 +6,11 @@
 // file FLOW_OUTPUT_SPEC names.
 //
 // What the spec holds, how each object is handed in and what is checked of
-// it beyond the parameters (files, patterns, dates) is in output-spec.ts,
-// which Claude Code's MCP server for the same tool (submit-output-mcp.ts)
-// shares; the parameters are built here with typebox, and there as the same
-// schema in plain JSON Schema. The import names output-spec.ts with its
+// it beyond the parameters (files, patterns, dates), and how a string the
+// model wrote as JSON once more is taken, is in output-spec.ts, which Claude
+// Code's MCP server for the same tool (submit-output-mcp.ts) shares; the
+// parameters are built here with typebox, and there as the same schema in
+// plain JSON Schema. The import names output-spec.ts with its
 // extension, which jiti, loading this for pi, resolves as it is, and which
 // Node needs when it loads it stripping the types, as the worker's
 // scripts/output-schema.ts does.

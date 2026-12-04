@@ -15,7 +15,9 @@
 // wrote in the run's files directory. A typed attribute holds a value of its
 // type: an integer, number or yes or no as the parameters say, text matching
 // its pattern and a date or date and time as the call is checked, so the
-// agent fixes it there; the webapp checks them all again.
+// agent fixes it there; the webapp checks them all again. A string holding a
+// string written as JSON, "\"EXAMPLE-1\"", is taken as the string it holds,
+// EXAMPLE-1, before anything checks it (unquoted).
 //
 // An object the agent was given too, such as a record it moves on, need not
 // be handed in whole: the attributes it was given it with are optional, and
@@ -139,10 +141,35 @@ function byName<T extends { name: string }>(
 const listOf = (value: unknown, each: (item: unknown) => unknown): unknown =>
 	Array.isArray(value) ? value.map(each) : value;
 
+// A string holding a string written as JSON, quotes and all, such as
+// "\"EXAMPLE-1\"" for EXAMPLE-1, as the string it holds, however many times it
+// was written so; any other value as it is. Models write the value of an
+// attribute the parameters give no type, such as one referring to records,
+// as JSON, and some providers hand on what the model wrote as the text it
+// is, so the record it names, the pattern it matches and the path of its
+// file would all be looked for with the quotes. A value meant to be wholly
+// in quotes loses them, which is rarer than this.
+export function unquoted(value: unknown): unknown {
+	let v = value;
+	while (typeof v === "string") {
+		const s = v.trim();
+		if (s.length < 2 || !s.startsWith('"') || !s.endsWith('"')) break;
+		try {
+			v = JSON.parse(s);
+		} catch {
+			break;
+		}
+	}
+	return v;
+}
+
+// An attribute's value keyed by names: one of its own attributes keyed in
+// turn, else what it holds, or the items of a list, unquoted.
 const fieldsByName = (attributes: Attribute[], value: unknown): unknown =>
-	byName(attributes, value, (a, v) =>
-		a.attributes?.length ? (a.many ? listOf(v, (item) => fieldsByName(a.attributes!, item)) : fieldsByName(a.attributes, v)) : v,
-	);
+	byName(attributes, value, (a, v) => {
+		if (a.attributes?.length) return a.many ? listOf(v, (item) => fieldsByName(a.attributes!, item)) : fieldsByName(a.attributes, v);
+		return a.many ? listOf(v, unquoted) : unquoted(v);
+	});
 
 const objectByName = (o: OutputObject, value: unknown): unknown =>
 	o.many ? listOf(value, (item) => fieldsByName(o.attributes, item)) : fieldsByName(o.attributes, value);
@@ -162,8 +189,9 @@ function paramsByName(spec: Spec, value: unknown): unknown {
 }
 
 // The call's arguments keyed by the objects', attributes' and decisions'
-// names, as the rest of the tool and the webapp read them. A key the call
-// left out stays left out.
+// names, as the rest of the tool and the webapp read them, each string an
+// attribute holds that the model wrote as JSON once more unquoted. A key the
+// call left out stays left out.
 export function argsByName(spec: Spec, args: Record<string, unknown>): Record<string, unknown> {
 	if (!spec.decisions?.length) return paramsByName(spec, args) as Record<string, unknown>;
 	const decisions = byName(spec.decisions, args.decisions);

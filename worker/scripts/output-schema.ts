@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { argsByName, jsonSchema, keysOf, toolDescription } from "../output-spec.ts";
+import { argsByName, jsonSchema, keysOf, toolDescription, unquoted } from "../output-spec.ts";
 import type { Attribute, Spec } from "../output-spec.ts";
 
 const worker = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -268,6 +268,28 @@ function checkKeys() {
 	if (failures === 0) console.log(`ok: the tool keys names as the webapp does for ${fixture.cases.length} sets of names`);
 }
 
+// A string holding a string written as JSON is the string it holds, as many
+// times over as it was written so; anything else stays as it is.
+function checkUnquoted() {
+	for (const [given, want] of [
+		['"EXAMPLE-1"', "EXAMPLE-1"],
+		[' "EXAMPLE-1"\n', "EXAMPLE-1"],
+		['"\\"EXAMPLE-1\\""', "EXAMPLE-1"],
+		['""', ""],
+		['"a \\"quoted\\" word"', 'a "quoted" word'],
+		["EXAMPLE-1", "EXAMPLE-1"],
+		['"', '"'],
+		['"a" and "b"', '"a" and "b"'],
+		['say "hi"', 'say "hi"'],
+		['{"a": "b"}', '{"a": "b"}'],
+		["[1]", "[1]"],
+		["3", "3"],
+	] as const) {
+		expect(`${JSON.stringify(given)} unquoted`, unquoted(given), want);
+	}
+	for (const given of [3, true, null, ['"x"'], { a: '"x"' }]) expect(`${JSON.stringify(given)} unquoted`, unquoted(given), given);
+}
+
 // --- pi's schemas against the MCP server's.
 
 // typebox as pi has it, beside or inside the pi package, or null.
@@ -423,6 +445,7 @@ async function driveServer() {
 		await anObjectAndDecisions(dir, files);
 		await anObjectGiven(dir, files);
 		await namesAsNoKey(dir, files);
+		await writtenTwice(dir, files);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -685,8 +708,87 @@ async function namesAsNoKey(dir: string, files: string) {
 	expect("what it wrote unasked", left, []);
 }
 
+// Values a model wrote as JSON once more, as some providers hand on an
+// attribute without a type: each string an attribute holds is taken as the
+// string it holds before files, patterns and dates are checked, at any
+// depth, in a list, in a file's path and an object's data, and the output
+// is written with them; what isn't a string, or holds none, is left be.
+async function writtenTwice(dir: string, files: string) {
+	const spec: Spec = {
+		shape: "objects",
+		objects: [
+			{
+				name: "Pull request",
+				many: false,
+				attributes: [
+					attr("url"),
+					attr("Ticket Id", { description: "Names a Ticket record by its key" }),
+					attr("key", { type: "text", pattern: "^[A-Z]+-[0-9]+$" }),
+					attr("merged", { type: "datetime" }),
+					attr("report", { file: true }),
+					attr("labels", { many: true }),
+					attr("CI Run", { many: true, attributes: [attr("failure"), attr("checks", { type: "integer" })] }),
+					attr("raw"),
+				],
+				optional: ["merged"],
+			},
+			{ name: "Note", many: false, attributes: [attr("data")] },
+		],
+		filesDir: files,
+		resultFile: join(dir, "twice.json"),
+	};
+	const specFile = join(dir, "twice-spec.json");
+	writeFileSync(specFile, JSON.stringify(spec));
+	const s = start(specFile);
+	await s.request("initialize", { protocolVersion: "2025-06-18", capabilities: {} });
+	s.notify("notifications/initialized");
+
+	const twice = (v: string) => JSON.stringify(v);
+	const call = {
+		Pull_request: {
+			url: twice("https://example.com/acme/app/pull/1"),
+			Ticket_Id: twice("EXAMPLE-1"),
+			key: twice("EXAMPLE-1"),
+			merged: twice("2026-11-03"),
+			report: twice("report.md"),
+			labels: [twice("ci"), "flaky"],
+			CI_Run: [{ failure: twice("No failure: the run hasn't finished"), checks: 0 }],
+			raw: { said: twice("left as it is") },
+		},
+		Note: { data: twice(twice("Encoded twice over")) },
+	};
+	expect("a call written as JSON once more", said(await s.call(call)).isError, false);
+	expect(
+		"what it wrote of it",
+		readFileSync(spec.resultFile, "utf8"),
+		JSON.stringify({
+			"Pull request": {
+				url: "https://example.com/acme/app/pull/1",
+				"Ticket Id": "EXAMPLE-1",
+				key: "EXAMPLE-1",
+				merged: "2026-11-03",
+				report: resolve(files, "report.md"),
+				labels: ["ci", "flaky"],
+				"CI Run": [{ failure: "No failure: the run hasn't finished", checks: 0 }],
+				raw: { said: twice("left as it is") },
+			},
+			Note: { data: "Encoded twice over" },
+		}),
+	);
+	expect(
+		"a pattern a value written as JSON once more still breaks",
+		said(await s.call({ ...call, Pull_request: { ...call.Pull_request, key: twice("eng 42") } })),
+		{ lines: [`Pull_request (for Pull request) "key": "eng 42" doesn't match the regular expression ^[A-Z]+-[0-9]+$`], isError: true },
+	);
+
+	const { code, left } = await s.close();
+	expect("how it exited when stdin ended", code, 0);
+	expect("what it wrote unasked", left, []);
+}
+
 try {
 	checkKeys();
+	checkUnquoted();
 	await compareSchemas();
 	await driveServer();
 	if (failures === 0) console.log("ok: the MCP server answers a session, checks calls and writes the output");

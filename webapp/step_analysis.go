@@ -1152,7 +1152,7 @@ func renderTimeline(as analyzedStep, calls []*timedCall, model map[int]time.Dura
 				flush(f.started)
 				add(f.started, fmt.Sprintf("--- a person followed up in the step's session (try %d of the conversation) ---", t.attempt))
 			} else {
-				add(t.at, fmt.Sprintf("--- try %d: the agent didn't hand in its output, so it was asked again ---", t.attempt))
+				add(t.at, fmt.Sprintf("--- try %d: the agent didn't hand in its output, or handed in what couldn't be kept, so it was asked again ---", t.attempt))
 			}
 		}
 		flush(t.at)

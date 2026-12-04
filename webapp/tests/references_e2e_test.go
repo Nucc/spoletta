@@ -705,11 +705,141 @@ func TestAgentReferenceWrittenAsString(t *testing.T) {
 	}
 }
 
+// An agent handing in a review whose pull_request names no record, as a
+// model did with the review's other keys written into it as JSON and
+// "[2]\n" for its comment, is told so in its session, with what
+// pull_request holds and the url of the pull request it was given, and
+// asked again: handing in the url then, the review is kept, where the step
+// used to fail once the agent was done, losing its work.
+func TestAgentAskedAgainForReferenceNamingNoRecord(t *testing.T) {
+	parallel(t)
+	a := newApp(t)
+	f, url := reviewOfPullRequest(a)
+	// Working on a repository, its step has a session to carry on.
+	a.call("PATCH", fmt.Sprintf("/api/flows/%d", f), map[string]any{"settings": map[string]any{
+		"repositories": []map[string]any{{"url": "https://github.com/acme/app"}},
+	}}, http.StatusOK, nil)
+	scrambled, _ := json.Marshal(map[string]string{"comment": "Looks fine", "pull_request": url})
+	runs := make(chan agentRun, 2)
+	a.worker.onAgent("Review", func(_ context.Context, run agentRun) runResult {
+		runs <- run
+		if !strings.Contains(run.Prompt, "wasn't kept") && !strings.Contains(run.Prompt, "<rejected_reply>") {
+			return submitted(map[string]string{"comment": "[2]\n", "pull_request": string(scrambled)})
+		}
+		return submitted(map[string]string{"pull_request": url, "comment": "Looks fine"})
+	})
+	d := a.finish(a.startRun(f).ID)
+	if d.Status != runDone {
+		t.Fatalf("the run ended %s: %s", d.Status, describeSteps(d))
+	}
+	first, again := receive(t, runs, "Review's step"), receive(t, runs, "Review asked again")
+	for _, want := range []string{
+		`in "Review Comment", "pull_request" names "{\"comment\":\"Looks fine\"`,
+		`but no "Pull Request" record holds it. "pull_request" names a "Pull Request" record by its "url": that value alone, exactly as the record holds it`,
+		`The "Under Review" you were given holds "` + url + `" as its "url"`,
+	} {
+		if !strings.Contains(again.Prompt, want) {
+			t.Errorf("asked again without %q:\n%s", want, again.Prompt)
+		}
+	}
+	if first.SessionID == "" || !again.Resume || again.SessionID != first.SessionID || !strings.HasPrefix(again.Prompt, "What you handed in wasn't kept: ") {
+		t.Errorf("asked again in session %q (resuming %v), want %q carried on, told what wasn't kept: %q", again.SessionID, again.Resume, first.SessionID, again.Prompt)
+	}
+	var review struct {
+		PullRequest string `json:"pull_request"`
+	}
+	if err := json.Unmarshal([]byte(onlyStep(t, d, "Review").Output), &review); err != nil || review.PullRequest != url {
+		t.Errorf("the review holds %s, not pull_request %q (%v)", onlyStep(t, d, "Review").Output, url, err)
+	}
+	select {
+	case run := <-runs:
+		t.Errorf("Review was asked a third time: %q", run.Prompt)
+	default:
+	}
+}
+
+// An agent handing in a reference naming no record again once asked again
+// fails its step, as before, saying so; it isn't asked a third time.
+func TestAgentReferenceNamingNoRecordTwice(t *testing.T) {
+	parallel(t)
+	a := newApp(t)
+	f, _ := reviewOfPullRequest(a)
+	runs := make(chan agentRun, 3)
+	a.worker.onAgent("Review", func(_ context.Context, run agentRun) runResult {
+		runs <- run
+		return submitted(map[string]string{"pull_request": "acme/app#7", "comment": "Looks fine"})
+	})
+	d := a.finish(a.startRun(f).ID)
+	if failed := onlyStep(t, d, "Review"); d.Status != runFailed || !strings.Contains(failed.Error, `pull_request names "acme/app#7", but no "Pull Request" record holds it`) {
+		t.Errorf("the run ended %s, Review %q; want it failed naming acme/app#7", d.Status, failed.Error)
+	}
+	receive(t, runs, "Review's step")
+	// With no repository, no session: the prompt goes again, with the reply.
+	if again := receive(t, runs, "Review asked again"); again.Resume || !strings.Contains(again.Prompt, "<rejected_reply>") ||
+		!strings.Contains(again.Prompt, `in "Review Comment", "pull_request" names "acme/app#7", but no "Pull Request" record holds it`) {
+		t.Errorf("asked again %q, want the prompt again with the reply and what wasn't kept", again.Prompt)
+	}
+	if len(runs) != 0 {
+		t.Errorf("Review was asked %d times, want 2", 2+len(runs))
+	}
+}
+
+// An agent handing in a review a shared struct keeps, whose pull_request
+// names no record, is asked again too, as the records it writes would be
+// refused, and the review it then hands in is stored.
+func TestAgentAskedAgainForStoredReference(t *testing.T) {
+	parallel(t)
+	a := newApp(t)
+	prs, prRoot, url := pullRequestRecords(a)
+	var reviews structFlow
+	a.call("POST", "/api/flows", map[string]any{"name": "Review Comment", "struct": true}, http.StatusCreated, &reviews)
+	root := modObjects(a, reviews.ID)[0]
+	a.call("POST", fmt.Sprintf("/api/objects/%d/attributes", root.ID), map[string]any{"name": "id", "unique": true}, http.StatusCreated, nil)
+	a.call("POST", fmt.Sprintf("/api/objects/%d/attributes", root.ID), map[string]any{"name": "pull_request", "ref": prRoot.ID}, http.StatusCreated, nil)
+	a.call("POST", fmt.Sprintf("/api/objects/%d/attributes", root.ID), map[string]any{"name": "comment"}, http.StatusCreated, nil)
+	a.call("PATCH", fmt.Sprintf("/api/objects/%d", root.ID), map[string]any{"shared": true}, http.StatusOK, nil)
+	f := a.newFlow("Keep reviews")
+	reviewing(a, f.ID, prs, recordCopy(a, reviews, f.ID, nil).ID)
+
+	runs := make(chan agentRun, 2)
+	a.worker.onAgent("Review", func(_ context.Context, run agentRun) runResult {
+		runs <- run
+		pr := "https://github.com/acme/app/pull/8"
+		if strings.Contains(run.Prompt, "wasn't kept") || strings.Contains(run.Prompt, "<rejected_reply>") {
+			pr = url
+		}
+		return submitted(map[string]string{"id": "R-1", "pull_request": pr, "comment": "Looks fine"})
+	})
+	d := a.finish(a.startRun(f.ID).ID)
+	if d.Status != runDone {
+		t.Fatalf("the run ended %s: %s", d.Status, describeSteps(d))
+	}
+	receive(t, runs, "Review's step")
+	if again := receive(t, runs, "Review asked again"); !strings.Contains(again.Prompt, `"pull_request" names "https://github.com/acme/app/pull/8", but no "Pull Request" record holds it`) {
+		t.Errorf("asked again %q, want it told pull/8 names no record", again.Prompt)
+	}
+	if r, ok := sharedRecords(a, reviews.ID)["R-1"]; !ok || !strings.Contains(string(r.Content), url) {
+		t.Errorf("R-1 = %s (stored %v), want it naming %s", r.Content, ok, url)
+	}
+}
+
 // A flow whose agent Review takes the Pull Request record its run picks,
 // under a name of its own, Under Review, and hands in a Review Comment whose
 // pull_request refers to Pull Request records, with no definition to say
 // what it holds; and the url of the one record there is.
 func reviewOfPullRequest(a *app) (int64, string) {
+	prs, prRoot, url := pullRequestRecords(a)
+	f := a.newFlow("Review pull requests")
+	review := a.newObject(f.ID, "Review Comment")
+	a.call("POST", fmt.Sprintf("/api/objects/%d/attributes", review.ID), map[string]any{"name": "pull_request", "ref": prRoot.ID}, http.StatusCreated, nil)
+	a.call("POST", fmt.Sprintf("/api/objects/%d/attributes", review.ID), map[string]any{"name": "comment", "definition": "What to change"}, http.StatusCreated, nil)
+	reviewing(a, f.ID, prs, review.ID)
+	return f.ID, url
+}
+
+// The shared struct Pull Request, its object, whose url is unique, and the
+// url of the one record there is, in ci_passed.
+func pullRequestRecords(a *app) (structFlow, modObject, string) {
 	var prs structFlow
 	a.call("POST", "/api/flows", map[string]any{"name": "Pull Request", "struct": true}, http.StatusCreated, &prs)
 	prRoot := modObjects(a, prs.ID)[0]
@@ -720,18 +850,19 @@ func reviewOfPullRequest(a *app) (int64, string) {
 	url := "https://github.com/acme/app/pull/7"
 	a.call("POST", fmt.Sprintf("/api/structs/%d/records", prs.ID),
 		map[string]any{"content": map[string]string{"url": url, "title": "Scale on queue depth"}, "state": "ci_passed"}, http.StatusCreated, nil)
+	return prs, prRoot, url
+}
 
-	f := a.newFlow("Review pull requests")
-	pr := recordCopy(a, prs, f.ID, nil)
+// Has the agent Review of flow f take the Pull Request record its run
+// picks, under a name of its own, Under Review, and hand in review, which
+// ends the run.
+func reviewing(a *app, f int64, prs structFlow, review int64) {
+	pr := recordCopy(a, prs, f, nil)
 	a.call("PATCH", fmt.Sprintf("/api/objects/%d", pr.ID), map[string]any{"name": "Under Review"}, http.StatusOK, nil)
 	a.call("PUT", fmt.Sprintf("/api/objects/%d/pick", pr.ID), map[string]any{"pick": map[string]any{"state": "ci_passed", "oldest": true}}, http.StatusNoContent, nil)
-	review := a.newObject(f.ID, "Review Comment")
-	a.call("POST", fmt.Sprintf("/api/objects/%d/attributes", review.ID), map[string]any{"name": "pull_request", "ref": prRoot.ID}, http.StatusCreated, nil)
-	a.call("POST", fmt.Sprintf("/api/objects/%d/attributes", review.ID), map[string]any{"name": "comment", "definition": "What to change"}, http.StatusCreated, nil)
-	a.call("PATCH", fmt.Sprintf("/api/objects/%d", review.ID), map[string]any{"end": true}, http.StatusOK, nil)
-	p := a.agent(f.ID, "Review", "Review the pull request.")
+	a.call("PATCH", fmt.Sprintf("/api/objects/%d", review), map[string]any{"end": true}, http.StatusOK, nil)
+	p := a.agent(f, "Review", "Review the pull request.")
 	a.link(map[string]any{"process": p.ID, "object": pr.ID, "direction": directionInput, "role": "instrument"})
-	a.output(p.ID, review.ID)
-	a.startAt(f.ID, p.ID)
-	return f.ID, url
+	a.output(p.ID, review)
+	a.startAt(f, p.ID)
 }

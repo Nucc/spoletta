@@ -172,7 +172,7 @@ function Screen({ step, t, className }: { step: RunStep; t: Terminal; className:
                   <p className="term-rule">
                     {followUpOf.has(m.attempt)
                       ? `Follow-up · ${formatTime(followUpOf.get(m.attempt)!.startedAt)}`
-                      : `Try ${m.attempt}: the agent didn't hand in its output, so it was asked again`}
+                      : `Try ${m.attempt}: the agent didn't hand in its output, or handed in what couldn't be kept, so it was asked again`}
                   </p>
                   <WorkerLines lines={setup.get(m.attempt)} />
                 </>

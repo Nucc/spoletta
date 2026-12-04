@@ -389,15 +389,7 @@ func danglingValue(ctx context.Context, db rowQuerier, project int64, fields []r
 	if len(fields) == 0 {
 		return "", nil
 	}
-	content = stripFence(content)
-	items := []string{content}
-	if raw, err := jsonArray(content); err == nil {
-		items = items[:0]
-		for _, r := range raw {
-			items = append(items, string(r))
-		}
-	}
-	for _, item := range items {
+	for _, item := range itemsOf(stripFence(content)) {
 		if msg, err := danglingIn(ctx, db, project, fields, item); err != nil || msg != "" {
 			return msg, err
 		}
@@ -405,48 +397,81 @@ func danglingValue(ctx context.Context, db rowQuerier, project int64, fields []r
 	return "", nil
 }
 
-// Why content can't be held in project, if a reference among fields names
-// no record, or refers to another project's struct, whose records nothing
+// What an object holds, one by one: each item of a list, or the one value.
+func itemsOf(content string) []string {
+	raw, err := jsonArray(content)
+	if err != nil {
+		return []string{content}
+	}
+	items := make([]string, len(raw))
+	for i, r := range raw {
+		items[i] = string(r)
+	}
+	return items
+}
+
+// A reference naming no record: the attribute holding it, the value it
+// names and the name of the struct no record of holds it. With no value,
+// the attribute refers to another project's struct, whose records nothing
 // here reaches.
-func danglingIn(ctx context.Context, db rowQuerier, project int64, fields []refField, content string) (string, error) {
+type dangling struct {
+	field refField
+	value string
+	of    string
+}
+
+func (d dangling) String() string {
+	if d.value == "" {
+		return fmt.Sprintf("%s refers to the records of another project's struct, which this project can't reach", d.field.name)
+	}
+	return fmt.Sprintf("%s names %s, but no %s record holds it", d.field.name, quote(d.value), quote(d.of))
+}
+
+// The first reference among fields that content holds in project naming no
+// record; nil when each names one or is empty.
+func firstDangling(ctx context.Context, db rowQuerier, project int64, fields []refField, content string) (*dangling, error) {
 	for _, f := range fields {
 		values := refValues(content, f.name)
 		if len(values) == 0 {
 			continue
 		}
 		if of, err := objectProject(ctx, db, f.store); err != nil {
-			return "", err
+			return nil, err
 		} else if of != 0 && of != project {
-			return fmt.Sprintf("%s refers to the records of another project's struct, which this project can't reach", f.name), nil
+			return &dangling{field: f}, nil
 		}
 		for _, v := range values {
 			record, err := referredRecord(ctx, db, f.store, v, false)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			if record == 0 {
 				var name string
 				if err := db.QueryRowContext(ctx, "SELECT name FROM objects WHERE id = ?", f.store).Scan(&name); err != nil && !errors.Is(err, sql.ErrNoRows) {
-					return "", err
+					return nil, err
 				}
-				return fmt.Sprintf("%s names %s, but no %s record holds it", f.name, quote(v), quote(name)), nil
+				return &dangling{field: f, value: v, of: name}, nil
 			}
 		}
 	}
-	return "", nil
+	return nil, nil
+}
+
+// Why content can't be held in project, if a reference among fields names
+// no record, or refers to another project's struct, whose records nothing
+// here reaches.
+func danglingIn(ctx context.Context, db rowQuerier, project int64, fields []refField, content string) (string, error) {
+	d, err := firstDangling(ctx, db, project, fields, content)
+	if d == nil || err != nil {
+		return "", err
+	}
+	return d.String(), nil
 }
 
 // A *recordConflict failing the step of a run in project writing content to
 // store if a reference it holds, or an item of it does, names no record.
 func refusedRefs(ctx context.Context, db rowQuerier, project, store int64, content string) error {
-	items := []string{content}
-	if raw, err := jsonArray(content); err == nil {
-		items = items[:0]
-		for _, r := range raw {
-			items = append(items, string(r))
-		}
-	}
-	for _, item := range items {
+	for _, item := range itemsOf(content) {
 		msg, err := danglingRefs(ctx, db, project, store, item)
 		if err != nil {
 			return err
@@ -488,6 +513,81 @@ func refusedOutputs(ctx context.Context, tx *sql.Tx, b *runBoard, stepID int64) 
 		}
 	}
 	return nil
+}
+
+// Why what an agent handed in, objects by id, would be refused once its
+// step is done, as finishStep refuses a reference naming no record
+// (refusedOutputs, and refusedRefs for a shared struct's records), said
+// while the agent can still fix it in its session (followContract): its
+// tool can't tell which values name records, and models have handed in the
+// whole record, owner/repo#7 for a url, or the other keys of the object
+// written into the reference as JSON, after which the step failed and its
+// work was lost. It names the object and the key as the prompt does, cuts a
+// long value short, and says again what the reference holds, with the value
+// of the record the step was given (describeRefs). "" when each reference
+// names a record, or the run keeps nothing its steps generate, a trial's or
+// a behaviour's, where finishStep checks none; a struct of another project,
+// or one gone, is finishStep's to refuse or leave, as no answer of the
+// agent's changes that.
+func (c *outputContract) unkept(ctx context.Context, db rowQuerier, b *runBoard, runID int64, objects map[int64]string) (string, error) {
+	var trial bool
+	if err := db.QueryRowContext(ctx, "SELECT trial_of IS NOT NULL FROM runs WHERE id = ?", runID).Scan(&trial); err != nil || trial {
+		return "", err
+	}
+	if quiet, err := behaviourRun(ctx, db, runID); err != nil || quiet {
+		return "", err
+	}
+	objectKeys := toolKeys(len(c.shaped), func(i int) string { return c.shaped[i].name })
+	for i, o := range c.shaped {
+		content, ok := objects[o.id]
+		if !ok {
+			continue
+		}
+		fields := boardRefFields(b.snapshot, o.id)
+		if store := b.store(o.id); store != 0 {
+			project, err := objectProject(ctx, db, store)
+			if err != nil {
+				return "", err
+			}
+			if project != b.project {
+				continue
+			}
+			if fields, err = refFields(ctx, db, store); err != nil {
+				return "", err
+			}
+		}
+		if len(fields) == 0 {
+			continue
+		}
+		for n, item := range itemsOf(stripFence(content)) {
+			d, err := firstDangling(ctx, db, b.project, fields, item)
+			if err != nil {
+				return "", err
+			}
+			if d == nil || d.value == "" {
+				continue
+			}
+			// One object alone is the arguments themselves, under no key.
+			where := quote(o.name)
+			if len(c.shaped) > 1 {
+				where = keyFor(o.name, objectKeys[i])
+			}
+			if o.many {
+				where = fmt.Sprintf("item %d of %s", n+1, where)
+			}
+			key := quote(d.field.name)
+			keys := toolKeys(len(o.fields), func(i int) string { return o.fields[i].name })
+			if k := slices.IndexFunc(o.fields, func(f field) bool { return f.name == d.field.name }); k >= 0 {
+				key = keyFor(d.field.name, keys[k])
+			}
+			msg := fmt.Sprintf("in %s, %s names %s, but no %s record holds it", where, key, quote(cutShort(d.value, 200)), quote(d.of))
+			if w := c.refs[d.field.store]; w != "" {
+				msg += ". " + key + " " + strings.ToLower(w[:1]) + strings.TrimSuffix(w[1:], ".")
+			}
+			return msg, nil
+		}
+	}
+	return "", nil
 }
 
 // Tells an agent what each attribute it hands in referring to records

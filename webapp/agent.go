@@ -410,7 +410,14 @@ func runAgentStep(ctx context.Context, db *sql.DB, workerURL string, mcp *mcpBro
 	if res.Error == "" {
 		res = runAgent(ctx, db, workerURL, run, stepID, 1)
 		if contract != nil && res.OK {
-			res = followContract(ctx, db, workerURL, run, contract, res, stepID)
+			res = followContract(ctx, db, workerURL, run, contract, res, stepID, func(objects map[int64]string) string {
+				msg, err := contract.unkept(ctx, db, b, runID, objects)
+				if err != nil {
+					// finishStep checks again, failing the step if it must.
+					log.Printf("check what step %d handed in: %v", stepID, err)
+				}
+				return msg
+			})
 		}
 		if err := recordCommits(context.Background(), db, stepID, res.Commits); err != nil {
 			log.Printf("record commits of step %d: %v", stepID, err)
@@ -545,17 +552,31 @@ func streamAgent(ctx context.Context, workerURL string, run agentRun, onMessage 
 
 // Checks what an agent handed in against the interface of the objects it
 // generates. The worker's submit_output tool has the agent fix what breaks
-// it, so this catches an agent that never handed anything in. That gets one
-// more try, and the step records the prompt of that try, which holds the
-// rejected reply. An agent with a session carries it on, which holds the
-// prompt and the reply already, so it is only told what went wrong.
-func followContract(ctx context.Context, db *sql.DB, workerURL string, run agentRun, c *outputContract, res runResult, stepID int64) runResult {
+// it, so this catches an agent that never handed anything in, and, through
+// unkept, what the tool can't check and the step would be refused once it
+// is done, such as a reference naming no record. Either gets one more try,
+// and the step records the prompt of that try, which holds the rejected
+// reply. An agent with a session carries it on, which holds the prompt and
+// the reply already, so it is only told what went wrong. What the second
+// try hands in is checked against the interface alone: what it hands in
+// that would be refused, finishStep refuses, failing the step.
+func followContract(ctx context.Context, db *sql.DB, workerURL string, run agentRun, c *outputContract, res runResult, stepID int64, unkept func(objects map[int64]string) string) runResult {
 	out, objects, decisions, err := c.handedIn(res)
-	if err != nil {
+	var refused string
+	if err == nil && unkept != nil {
+		refused = unkept(objects)
+	}
+	if err != nil || refused != "" {
+		ask := fmt.Sprintf("What you handed in wasn't kept: %s. Fix it and hand in what you generate by calling submit_output again now.", refused)
+		if refused == "" {
+			ask = fmt.Sprintf("Your reply wasn't handed in: %s. Hand in what you generate by calling submit_output now.", err)
+		} else {
+			err = errors.New(refused)
+		}
 		switch {
 		case run.SessionID != "":
 			run.Resume = true
-			run.Prompt = fmt.Sprintf("Your reply wasn't handed in: %s. Hand in what you generate by calling submit_output now.", err)
+			run.Prompt = ask
 		case stepID != 0:
 			run.Prompt = withRetry(run.Prompt, res.Output, err)
 			if _, err := db.ExecContext(ctx, "UPDATE run_steps SET prompt = ? WHERE id = ?", run.Prompt, stepID); err != nil {

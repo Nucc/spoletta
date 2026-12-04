@@ -11,8 +11,8 @@ package main
 // file, and one referring to records their keys, so neither has a type.
 //
 // A pattern is a regular expression the whole of the text must match, as an
-// HTML form field's pattern does: [A-Z]+-\d+ takes TALK-123 but not
-// "TALK-123 again". It is Go's syntax (RE2), which every check here uses;
+// HTML form field's pattern does: [A-Z]+-\d+ takes EXAMPLE-123 but not
+// "EXAMPLE-123 again". It is Go's syntax (RE2), which every check here uses;
 // the worker checks it again in JavaScript as an agent hands its output in,
 // skipping one JavaScript can't read, since this check has the last word.
 //

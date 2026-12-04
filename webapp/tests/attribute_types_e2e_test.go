@@ -88,9 +88,9 @@ func TestTypedOutputsAreChecked(t *testing.T) {
 	var right atomic.Bool
 	a.worker.onScript("Estimate", func(context.Context, scriptRun) runResult {
 		if right.Load() {
-			return runResult{OK: true, Output: `{"key": "TALK-1", "points": 3, "due": "2026-11-03"}`}
+			return runResult{OK: true, Output: `{"key": "EXAMPLE-1", "points": 3, "due": "2026-11-03"}`}
 		}
-		return runResult{OK: true, Output: `{"key": "TALK-1", "points": "3", "due": "2026-11-03"}`}
+		return runResult{OK: true, Output: `{"key": "EXAMPLE-1", "points": "3", "due": "2026-11-03"}`}
 	})
 
 	d := a.finish(a.startRun(f.ID).ID)
@@ -102,7 +102,7 @@ func TestTypedOutputsAreChecked(t *testing.T) {
 	if d.Status != runDone {
 		t.Fatalf("values of their types ended the run %s: %s", d.Status, describeSteps(d))
 	}
-	if got := contentsOf(d, "Estimate"); len(got) != 1 || strings.Join(strings.Fields(got[0]), "") != `{"key":"TALK-1","points":3,"due":"2026-11-03"}` {
+	if got := contentsOf(d, "Estimate"); len(got) != 1 || strings.Join(strings.Fields(got[0]), "") != `{"key":"EXAMPLE-1","points":3,"due":"2026-11-03"}` {
 		t.Errorf("Estimate held %q", got)
 	}
 }

@@ -189,8 +189,8 @@ Other object flags:
   an attribute of its own, such as `report` on a `Findings` object beside
   its `severity`, since an object without attributes has no type. Text may
   have a `pattern:`, a regular expression in Go's syntax (RE2) that the
-  **whole** of it must match: `pattern: "[A-Z]+-\\d+"` takes `TALK-123` but not
-  `TALK-123 again`. A pattern without a type makes the attribute text. A
+  **whole** of it must match: `pattern: "[A-Z]+-\\d+"` takes `EXAMPLE-123` but not
+  `EXAMPLE-123 again`. A pattern without a type makes the attribute text. A
   value of another type is refused wherever one is handed in: an agent is
   told what is wrong and fixes it, a script's step fails, and what a person
   enters, a run is given (by hand, the API or a webhook) or a record is

@@ -48,10 +48,10 @@ func TestCheckTyped(t *testing.T) {
 		{"", "", `null`},
 		{"text", "", `"anything"`},
 		{"text", "", `""`},
-		{"text", `[A-Z]+-\d+`, `"TALK-123"`},
+		{"text", `[A-Z]+-\d+`, `"EXAMPLE-123"`},
 		// The pattern is matched whole, but may say otherwise itself.
-		{"text", `.*TALK.*`, `"see TALK-1"`},
-		{"text", `TALK|PROJ`, `"PROJ"`},
+		{"text", `.*EXAMPLE.*`, `"see EXAMPLE-1"`},
+		{"text", `EXAMPLE|PROJ`, `"PROJ"`},
 		{"markdown", "", `"# Findings\n\n- one\n- **two**"`},
 		{"markdown", "", `""`},
 		{"integer", "", `3`},
@@ -75,8 +75,8 @@ func TestCheckTyped(t *testing.T) {
 	bad := []struct{ kind, pattern, value, want string }{
 		{"text", "", `3`, "it must be text, a JSON string"},
 		{"text", "", `null`, "it must be text, a JSON string"},
-		{"text", `[A-Z]+-\d+`, `"TALK-123 again"`, `"TALK-123 again" doesn't match its pattern [A-Z]+-\d+`},
-		{"text", `TALK|PROJ`, `"PROJECT"`, `"PROJECT" doesn't match its pattern TALK|PROJ`},
+		{"text", `[A-Z]+-\d+`, `"EXAMPLE-123 again"`, `"EXAMPLE-123 again" doesn't match its pattern [A-Z]+-\d+`},
+		{"text", `EXAMPLE|PROJ`, `"PROJECT"`, `"PROJECT" doesn't match its pattern EXAMPLE|PROJ`},
 		{"markdown", "", `{"title": "Findings"}`, "it must be text, a JSON string"},
 		{"markdown", "", `3`, "it must be text, a JSON string"},
 		{"integer", "", `"3"`, "it must be an integer, a JSON number such as 3"},
@@ -107,18 +107,18 @@ func TestParseTyped(t *testing.T) {
 		{name: "notes"},
 		{name: "estimates", many: true, fields: []field{{name: "days", kind: typeNumber}, {name: "sure", kind: typeBoolean}}},
 	}}}}
-	out, _, err := c.parse(`{"key": "TALK-1", "points": 3, "notes": {"free": true}, "estimates": [{"days": 1.5, "sure": false}]}`)
+	out, _, err := c.parse(`{"key": "EXAMPLE-1", "points": 3, "notes": {"free": true}, "estimates": [{"days": 1.5, "sure": false}]}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := squeezed(out); got != `{"key":"TALK-1","points":3,"notes":{"free":true},"estimates":[{"days":1.5,"sure":false}]}` {
+	if got := squeezed(out); got != `{"key":"EXAMPLE-1","points":3,"notes":{"free":true},"estimates":[{"days":1.5,"sure":false}]}` {
 		t.Errorf("parse = %s", got)
 	}
 	for reply, want := range map[string]string{
-		`{"key": "talk-1", "points": 3, "notes": 1, "estimates": []}`:                            `"key": "talk-1" doesn't match its pattern [A-Z]+-\d+`,
-		`{"key": "TALK-1", "points": "3", "notes": 1, "estimates": []}`:                          `"points": it must be an integer, a JSON number such as 3`,
-		`{"key": "TALK-1", "points": 3, "notes": 1, "estimates": [{"days": "1", "sure": true}]}`: `"estimates": item 1: "days": it must be a number, a JSON number such as 0.8`,
-		`{"key": "TALK-1", "points": 3, "notes": 1, "estimates": [{"days": 1, "sure": "yes"}]}`:  `"estimates": item 1: "sure": it must be true or false`,
+		`{"key": "example-1", "points": 3, "notes": 1, "estimates": []}`:                            `"key": "example-1" doesn't match its pattern [A-Z]+-\d+`,
+		`{"key": "EXAMPLE-1", "points": "3", "notes": 1, "estimates": []}`:                          `"points": it must be an integer, a JSON number such as 3`,
+		`{"key": "EXAMPLE-1", "points": 3, "notes": 1, "estimates": [{"days": "1", "sure": true}]}`: `"estimates": item 1: "days": it must be a number, a JSON number such as 0.8`,
+		`{"key": "EXAMPLE-1", "points": 3, "notes": 1, "estimates": [{"days": 1, "sure": "yes"}]}`:  `"estimates": item 1: "sure": it must be true or false`,
 	} {
 		if _, _, err := c.parse(reply); err == nil || err.Error() != want {
 			t.Errorf("parse(%s) = %v, want %q", reply, err, want)
@@ -194,10 +194,10 @@ func TestTypedProblems(t *testing.T) {
 		asJSON bool
 	}{
 		`{}`: {},
-		`{"key": "", "points": null, "notes": 3}`:                       {},
-		`{"key": "TALK-1", "points": 2, "steps": [{"done": true}, {}]}`: {},
-		`{"key": "talk"}`: {msg: `"key": "talk" doesn't match its pattern [A-Z]+-\d+`},
-		`{"points": "2"}`: {msg: `"points": it must be an integer, a JSON number such as 3`, asJSON: true},
+		`{"key": "", "points": null, "notes": 3}`:                          {},
+		`{"key": "EXAMPLE-1", "points": 2, "steps": [{"done": true}, {}]}`: {},
+		`{"key": "example"}`:                           {msg: `"key": "example" doesn't match its pattern [A-Z]+-\d+`},
+		`{"points": "2"}`:                              {msg: `"points": it must be an integer, a JSON number such as 3`, asJSON: true},
 		`{"steps": [{"done": true}, {"done": "yes"}]}`: {msg: `"steps": item 2: "done": it must be true or false`, asJSON: true},
 	} {
 		fields, err := jsonObject(content)

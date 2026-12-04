@@ -914,7 +914,7 @@ function AttributeRow({
               {help.note(
                 'pattern',
                 <>
-                  A regular expression the whole of the text must match, such as <code>[A-Z]+-\d+</code> for TALK-123; empty
+                  A regular expression the whole of the text must match, such as <code>[A-Z]+-\d+</code> for EXAMPLE-123; empty
                   takes any text. It is written as Go's regular expressions are, which have no lookarounds or backreferences.
                 </>,
               )}

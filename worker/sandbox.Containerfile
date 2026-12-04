@@ -19,7 +19,7 @@ RUN apk add --no-cache bash curl git jq \
 # go to its home (--user), never the image.
 RUN ln -s /usr/bin/python3 /usr/local/bin/python
 ENV PIP_USER=1 PIP_BREAK_SYSTEM_PACKAGES=1
-RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.0.4
+RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.8.0
 # Claude Code, a second coding agent agent processes may run with, only when
 # built with CLAUDE_CODE_VERSION, which an operator sets having accepted
 # Anthropic's terms (docs/INSTALL.md); the worker offers it when it finds

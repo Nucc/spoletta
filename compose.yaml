@@ -48,7 +48,6 @@ services:
       - SANDBOX=process
       - STEPS_DIR=/data/steps
       - PI_SKIP_VERSION_CHECK=1
-      - PI_TELEMETRY=0
       # Bedrock without a key signs in with AWS credentials: pass AWS_* here
       # for it, which only pi gets. Model keys go to the webapp, below.
       # Steps get only the variables they need from the worker's

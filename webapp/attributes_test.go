@@ -764,3 +764,23 @@ func TestWithContractGiven(t *testing.T) {
 		t.Errorf("contract doesn't say any key may be left out:\n%s", text)
 	}
 }
+
+// A string an output holds that was written as JSON once more is the string
+// it holds, whatever worker ran the step; anything else is as handed in.
+func TestUnquotedJSON(t *testing.T) {
+	for in, want := range map[string]string{
+		`"\"https://example.com/pull/7\""`: `"https://example.com/pull/7"`,
+		`"\"\\\"EXAMPLE-1\\\"\""`:          `"EXAMPLE-1"`,
+		`" \"EXAMPLE-1\" "`:                `"EXAMPLE-1"`,
+		`"EXAMPLE-1"`:                      `"EXAMPLE-1"`,
+		`"\"half"`:                         `"\"half"`,
+		`"say \"hi\" twice \"hi\""`:        `"say \"hi\" twice \"hi\""`,
+		`["\"a\""]`:                        `["\"a\""]`,
+		`7`:                                `7`,
+		`null`:                             `null`,
+	} {
+		if got := string(unquotedJSON(json.RawMessage(in))); got != want {
+			t.Errorf("unquotedJSON(%s) = %s, want %s", in, got, want)
+		}
+	}
+}

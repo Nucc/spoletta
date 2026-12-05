@@ -1043,6 +1043,7 @@ func (c *outputContract) shapeItem(f field, v json.RawMessage, whole bool) (json
 		out, err := c.shape(fields, f.fields)
 		return json.RawMessage(out), err
 	default:
+		v = unquotedJSON(v)
 		if f.ref != 0 {
 			v = unquotedRefs(v)
 		}
@@ -1050,6 +1051,27 @@ func (c *outputContract) shapeItem(f field, v json.RawMessage, whole bool) (json
 			return nil, err
 		}
 		return v, nil
+	}
+}
+
+// A string holding a string written as JSON, quotes and all, such as
+// "\"EXAMPLE-1\"" for EXAMPLE-1, as the string it holds, however many
+// times it was written so; any other value as it is. The worker's tool
+// does the same as an agent hands it in (unquoted in output-spec.ts); here
+// it holds whatever worker ran the step, and for a script's output too. A
+// value meant to be wholly in quotes loses them, which is rarer than this.
+func unquotedJSON(v json.RawMessage) json.RawMessage {
+	for {
+		var s string
+		if json.Unmarshal(v, &s) != nil {
+			return v
+		}
+		t := strings.TrimSpace(s)
+		var inner string
+		if len(t) < 2 || t[0] != '"' || t[len(t)-1] != '"' || json.Unmarshal([]byte(t), &inner) != nil {
+			return v
+		}
+		v, _ = json.Marshal(inner)
 	}
 }
 

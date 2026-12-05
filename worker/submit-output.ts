@@ -45,6 +45,16 @@ const bounds = (b: Bounds): Bounds => ({
 	...(b.maxItems !== undefined ? { maxItems: b.maxItems } : {}),
 });
 
+// A value of no type of its own, and what refers to records, as
+// output-spec.ts's anyValue and refValue write them.
+const anyValue = (description?: string): TSchema =>
+	Type.Union(
+		[Type.String(), Type.Number(), Type.Boolean(), Type.Array(Type.Any()), Type.Object({}, { additionalProperties: true })],
+		{ description },
+	);
+
+const refValue = (description?: string): TSchema => Type.Union([Type.String(), Type.Array(Type.String())], { description });
+
 function attributeSchema(a: Attribute, key: string): TSchema {
 	const description = named(a.name, key, a.description);
 	if (a.file) return Type.String({ description });
@@ -53,7 +63,8 @@ function attributeSchema(a: Attribute, key: string): TSchema {
 			? Type.Array(fieldsSchema(a.attributes), { description, ...bounds(a) })
 			: fieldsSchema(a.attributes, { description });
 	}
-	if (a.many) return Type.Array(Type.Any(), { description, ...bounds(a) });
+	if (a.ref) return a.many ? Type.Array(Type.String(), { description, ...bounds(a) }) : refValue(description);
+	if (a.many) return Type.Array(anyValue(), { description, ...bounds(a) });
 	switch (a.type) {
 		case "text":
 		case "markdown":
@@ -66,7 +77,7 @@ function attributeSchema(a: Attribute, key: string): TSchema {
 		case "boolean":
 			return Type.Boolean({ description });
 	}
-	return Type.Any({ description });
+	return anyValue(description);
 }
 
 const objectSchema = (o: OutputObject) => fieldsSchema(o.attributes, { optional: o.optional });

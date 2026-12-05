@@ -57,6 +57,9 @@ export type Attribute = Bounds & {
 	// no contentMediaType, which not every model's provider takes.
 	type?: string;
 	pattern?: string;
+	// Whether it refers to another struct's records, holding the value one
+	// goes by, or a list of them.
+	ref?: boolean;
 	many?: boolean;
 	attributes?: Attribute[];
 };
@@ -356,13 +359,36 @@ const arrayOf = (items: JSONSchema, b: Bounds, description?: string): JSONSchema
 
 const typed = (type: string, description?: string): JSONSchema => ({ type, ...(description ? { description } : {}) });
 
+// A value of no type of its own: any JSON value but null, each kind named.
+// Never the empty schema, which says nothing of how a value is written: a
+// model then writes it as JSON in a string, "\"EXAMPLE-1\"" or "null", or
+// puts a whole object in one attribute, and some providers hand a parameter
+// without a type on as the text the model wrote.
+const anyValue = (description?: string): JSONSchema => ({
+	anyOf: [
+		{ type: "string" },
+		{ type: "number" },
+		{ type: "boolean" },
+		{ type: "array", items: {} },
+		{ type: "object", properties: {}, additionalProperties: true },
+	],
+	...(description ? { description } : {}),
+});
+
+// What refers to records: the value one goes by, or a list of them.
+const refValue = (description?: string): JSONSchema => ({
+	anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }],
+	...(description ? { description } : {}),
+});
+
 function attributeSchema(a: Attribute, key: string): JSONSchema {
 	const description = named(a.name, key, a.description);
 	if (a.file) return typed("string", description);
 	if (a.attributes?.length) {
 		return a.many ? arrayOf(fieldsSchema(a.attributes), a, description) : fieldsSchema(a.attributes, { description });
 	}
-	if (a.many) return arrayOf({}, a, description);
+	if (a.ref) return a.many ? arrayOf({ type: "string" }, a, description) : refValue(description);
+	if (a.many) return arrayOf(anyValue(), a, description);
 	switch (a.type) {
 		case "text":
 		case "markdown":
@@ -375,7 +401,7 @@ function attributeSchema(a: Attribute, key: string): JSONSchema {
 		case "boolean":
 			return typed("boolean", description);
 	}
-	return description ? { description } : {};
+	return anyValue(description);
 }
 
 const objectSchema = (o: OutputObject) => fieldsSchema(o.attributes, { optional: o.optional });

@@ -28,6 +28,18 @@ import type { Attribute, Spec } from "../output-spec.ts";
 
 const worker = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
+// An attribute of no type as the tool takes it: any JSON value but null,
+// each kind named, never the empty schema.
+const anyValue = {
+	anyOf: [
+		{ type: "string" },
+		{ type: "number" },
+		{ type: "boolean" },
+		{ type: "array", items: {} },
+		{ type: "object", properties: {}, additionalProperties: true },
+	],
+};
+
 let failures = 0;
 const fail = (what: string) => {
 	failures++;
@@ -250,7 +262,7 @@ function checkKeys() {
 	expect("the schema of attributes named as no key", jsonSchema(specs["an object given attributes named as no key"]), {
 		type: "object",
 		required: ["Review_notes"],
-		properties: { CI_Run: { description: '"CI Run"' }, Review_notes: { description: '"Review notes"' } },
+		properties: { CI_Run: { ...anyValue, description: '"CI Run"' }, Review_notes: { ...anyValue, description: '"Review notes"' } },
 		additionalProperties: false,
 	});
 

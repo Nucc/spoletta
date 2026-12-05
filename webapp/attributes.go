@@ -489,8 +489,12 @@ type specAttribute struct {
 	Description string `json:"description"`
 	File        bool   `json:"file"`
 	// Its type, and for text the pattern the whole of it matches, anchored.
-	Type       string          `json:"type,omitempty"`
-	Pattern    string          `json:"pattern,omitempty"`
+	Type    string `json:"type,omitempty"`
+	Pattern string `json:"pattern,omitempty"`
+	// Whether it refers to another struct's records, so the tool takes
+	// the value one goes by, or a list of them; a worker from before it
+	// takes any value, as it did.
+	Ref        bool            `json:"ref,omitempty"`
 	Many       bool            `json:"many,omitempty"`
 	MinItems   int             `json:"minItems,omitempty"`
 	MaxItems   *int            `json:"maxItems,omitempty"`
@@ -595,7 +599,7 @@ func (c *outputContract) specFields(fs []field) []specAttribute {
 		if w := c.refs[f.ref]; f.ref != 0 && w != "" {
 			desc = strings.TrimSpace(w + " " + desc)
 		}
-		sa := specAttribute{Name: f.name, Description: desc, File: f.file, Type: f.kind, Many: f.many, MinItems: f.quantity.min, MaxItems: f.quantity.max, Attributes: c.specFields(f.fields)}
+		sa := specAttribute{Name: f.name, Description: desc, File: f.file, Type: f.kind, Ref: f.ref != 0, Many: f.many, MinItems: f.quantity.min, MaxItems: f.quantity.max, Attributes: c.specFields(f.fields)}
 		if w := typeWords(f.kind, f.pattern); w != "" {
 			sa.Description = strings.TrimSpace(strings.ToUpper(w[:1]) + w[1:] + ". " + desc)
 		}

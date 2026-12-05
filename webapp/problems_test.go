@@ -423,3 +423,45 @@ func TestDurationText(t *testing.T) {
 		}
 	}
 }
+
+// An object an agent generates with attributes of no type is warned of
+// once, naming them; a typed one, a file, a reference, and what only a
+// script generates aren't.
+func TestUntypedAttributesAreWarnedOf(t *testing.T) {
+	b := soundBoard()
+	ref := int64(10)
+	b.Attributes = []attribute{
+		{ID: 80, Object: 11, Name: "cause"},
+		{ID: 81, Object: 11, Name: "change", Type: typeText},
+		{ID: 82, Object: 11, Name: "patch", File: true},
+		{ID: 83, Object: 11, Name: "ticket", Ref: &ref},
+		{ID: 84, Object: 11, Name: "risk"},
+		{ID: 85, Object: 13, Name: "ts"},
+	}
+	var agent, generated string
+	for _, p := range b.Processes {
+		for _, l := range b.Links {
+			if l.Process == p.ID && l.Object == 11 && l.Direction == directionOutput && p.Kind == kindAgent && agent == "" {
+				agent = p.Name
+			}
+		}
+	}
+	for _, o := range b.Objects {
+		if o.ID == 11 {
+			generated = o.Name
+		}
+	}
+	var found []problem
+	for _, p := range boardProblems(b, soundFacts()) {
+		if p.Rule == "untyped" {
+			found = append(found, p)
+		}
+	}
+	if agent == "" {
+		t.Fatal("no agent generates the Fix on the sound board")
+	}
+	want := fmt.Sprintf(`%q generates %q, whose "cause" and "risk" hold any value, so its model isn't told how to write each: give each a type, such as text.`, agent, generated)
+	if len(found) != 1 || found[0].Level != problemWarning || problemID(found[0].Object) != int64(11) || found[0].Message != want {
+		t.Errorf("problems:%s\nwant one warning on the Fix: %s", describeProblems(found), want)
+	}
+}

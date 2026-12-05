@@ -19,12 +19,16 @@ setup:
           y: 120
           attributes:
             - name: amount
+              type: number
               definition: What it cost, as a number, in the company's currency.
             - name: purpose
+              type: text
               definition: What it was for, and why it was needed.
             - name: date
+              type: datetime
               definition: When it was spent, as YYYY-MM-DD.
             - name: receipt
+              type: text
               definition: Where the receipt is, such as a link to it.
           states:
             - name: small

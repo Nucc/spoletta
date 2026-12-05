@@ -19,12 +19,16 @@ setup:
           many: true
           attributes:
             - name: user
+              type: text
               definition: Who wrote it, by their Slack id.
             - name: text
+              type: text
               definition: What it says.
             - name: ts
+              type: text
               definition: When it was written, as Slack's timestamp in seconds.
             - name: replies
+              type: integer
               definition: How many replies its thread has.
         - name: Digest
           x: 42.5

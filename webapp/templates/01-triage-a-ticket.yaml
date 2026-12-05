@@ -15,8 +15,10 @@ setup:
           y: 228
           attributes:
             - name: summary
+              type: text
               definition: What the ticket is about, in a line.
             - name: description
+              type: text
               definition: Everything its reporter said, with the steps to make it happen if it is a bug.
         - name: Triage
           x: 452.5
@@ -27,8 +29,10 @@ setup:
           y: 787
           attributes:
             - name: cause
+              type: text
               definition: Why the bug happened, in two sentences.
             - name: change
+              type: text
               definition: What was changed, and the test that shows it is fixed.
         - name: Spec
           x: 70.75

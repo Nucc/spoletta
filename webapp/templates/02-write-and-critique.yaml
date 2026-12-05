@@ -19,10 +19,13 @@ setup:
           y: 228
           attributes:
             - name: topic
+              type: text
               definition: What the piece is about.
             - name: audience
+              type: text
               definition: Who reads it, and what they know already.
             - name: length
+              type: text
               definition: About how many words it runs to.
         - name: Draft
           x: 31.5

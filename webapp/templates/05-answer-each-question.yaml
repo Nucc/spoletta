@@ -17,8 +17,10 @@ setup:
           min: 1
           attributes:
             - name: question
+              type: text
               definition: The question, as someone would ask it.
             - name: context
+              type: text
               definition: What the answer should take into account; empty if nothing.
         - name: Answers
           x: 0
@@ -26,8 +28,10 @@ setup:
           many: true
           attributes:
             - name: question
+              type: text
               definition: The question answered, as it was asked.
             - name: answer
+              type: text
               definition: The answer, in a short paragraph.
         - name: Page
           x: 0

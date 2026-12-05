@@ -19,18 +19,23 @@ setup:
           y: 228
           attributes:
             - name: summary
+              type: text
               definition: What goes wrong, in a line.
             - name: steps
+              type: text
               definition: How to make it happen, and what should happen instead.
         - name: Patch
           x: 286.75
           y: 492
           attributes:
             - name: cause
+              type: text
               definition: Why the bug happened, in two sentences.
             - name: change
+              type: text
               definition: What was changed, and the test that shows it is fixed.
             - name: risk
+              type: integer
               definition: How risky the change is, as a number from 1 (cosmetic and well tested) to 5 (touches payments, sign-in or stored data).
           states:
             - name: low risk
@@ -45,6 +50,7 @@ setup:
           end: true
           attributes:
             - name: url
+              type: text
               definition: The pull request's address.
       processes:
         - name: Report bug

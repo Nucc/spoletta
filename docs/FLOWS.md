@@ -182,7 +182,13 @@ Other object flags:
   (a whole JSON number, such as `3`), `number` (such as `0.8`), `boolean`
   (`true` or `false`) or `datetime` (a date such as `"2026-11-03"`, or a
   date and time in RFC 3339 such as `"2026-11-03T09:00:00Z"`). Without one
-  it holds any JSON value. Give `markdown` to what a person reads, such as
+  it holds any JSON value. **Give every attribute an agent generates a
+  type**, `text` unless another fits (an attribute added on the board
+  starts as text): one without a type leaves the agent's model to guess
+  how to write it, and models then write text as JSON inside a string
+  (`"\"EXAMPLE-1\""`) or a whole object in one attribute; the board warns
+  of each. Leave it out only for what holds a list or an object of its
+  own keys. Give `markdown` to what a person reads, such as
   an agent's report or summary: the agent is told to write it in Markdown,
   and it is shown formatted wherever runs, records and reviews show it
   (other text only when it happens to read as Markdown). A report is best

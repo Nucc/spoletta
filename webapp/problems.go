@@ -124,6 +124,7 @@ func boardProblems(s snapshot, f problemFacts) []problem {
 	c.picked()
 	c.queries()
 	c.keptRecords()
+	c.untyped()
 	c.followed()
 	c.behaviours()
 	c.unreached()
@@ -305,6 +306,47 @@ func (c *problemCheck) keptRecords() {
 				c.onProcess(problemWarning, "keep-stored", p, "%s takes %s too, so it writes back the records it took and refreshes those it finds stored, whatever its link to it says: take that out, or generate %s alone.",
 					quote(p.Name), quote(o.Name), quote(o.Name))
 			}
+		}
+	}
+}
+
+// Objects an agent generates with attributes of no type, which may hold
+// any value: its tool can't tell the model how to write one, and models
+// then write text as JSON inside a string, or a whole object in one
+// attribute. One warning an object, naming them, for the first agent
+// process generating it; a file or a reference, which has no type, and an
+// object without attributes, which holds any value, aren't counted.
+func (c *problemCheck) untyped() {
+	told := map[int64]bool{}
+	for _, p := range c.s.Processes {
+		if p.Kind != kindAgent {
+			continue
+		}
+		for _, l := range c.links[p.ID] {
+			if l.Direction != directionOutput || told[l.Object] {
+				continue
+			}
+			states := c.linkStates[l.ID]
+			if !generatesOutput(p.Kind, l.State != 0 || len(states) > 0, len(states) > 0, c.takes(p.ID, l.Object)) {
+				continue
+			}
+			var names []string
+			for _, a := range c.s.Attributes {
+				if a.Object == l.Object && a.Type == typeAny && !a.File && a.Ref == nil {
+					names = append(names, quote(a.Name))
+				}
+			}
+			if len(names) == 0 {
+				continue
+			}
+			told[l.Object] = true
+			o := c.objs[l.Object]
+			holds, each := "holds", "it"
+			if len(names) > 1 {
+				holds, each = "hold", "each"
+			}
+			c.onObject(problemWarning, "untyped", o, "%s generates %s, whose %s %s any value, so its model isn't told how to write %s: give %s a type, such as text.",
+				quote(p.Name), quote(o.Name), list(names, "and"), holds, each, each)
 		}
 	}
 }

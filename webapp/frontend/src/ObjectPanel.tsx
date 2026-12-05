@@ -780,7 +780,6 @@ function AttributeRow({
 
   // A file holds a path, and a reference keys, so neither has a type.
   const typeable = !attribute.file && !attribute.ref
-  const typed = attribute.type !== undefined
 
   const chips = attributeChips(attribute, stored, structs)
   const described = definition.trim()
@@ -888,8 +887,10 @@ function AttributeRow({
                   script's step fails; a person entering one, a request starting a run and a hand edit of a record are
                   refused. Markdown is text an agent is told to write in Markdown, such as a report, shown formatted wherever
                   runs and records are. Integer and Number are JSON numbers, Yes or no is true or false, and Date and time a
-                  date such as 2026-11-03, or a date and time such as 2026-11-03T09:00:00Z. Any value takes whatever fits its
-                  definition. A file or an attribute referring to records has no type.
+                  date such as 2026-11-03, or a date and time such as 2026-11-03T09:00:00Z. A new attribute is Text. Any value takes
+                  whatever fits its definition, such as a list or an object of its own keys, but tells an agent's model
+                  nothing of how to write it, so pick it only for those. A file or an attribute referring to records has no
+                  type.
                 </>,
               )}
             </>
@@ -920,7 +921,7 @@ function AttributeRow({
               )}
             </>
           )}
-          {refers && !typed && (!attribute.unique || attribute.ref) && (
+          {refers && (!attribute.unique || attribute.ref) && (
             <>
               <span className="help-head">
                 <label htmlFor={`${editor}-ref`}>Refers to</label>
@@ -947,7 +948,8 @@ function AttributeRow({
                 <>
                   Holds the unique value of a record of another shared struct, such as a pull request's ticket, or a list of
                   them, each naming a record: a step writing one no record holds fails, and a hand edit is refused. A unique
-                  attribute is its record's own key, so it refers to none.
+                  attribute is its record's own key, so it refers to none. A reference has no type, so making it one drops
+                  its type.
                 </>,
               )}
             </>
@@ -970,7 +972,7 @@ function AttributeRow({
                 <input
                   type="checkbox"
                   checked={attribute.file}
-                  disabled={!editable || typed}
+                  disabled={!editable}
                   onChange={(e) => onUpdate({ file: e.target.checked })}
                 />
                 <span>File</span>
@@ -991,7 +993,7 @@ function AttributeRow({
             'file',
             <>
               Holds the path of a file the step wrote, which must exist, rather than what it holds. A script writes it in
-              $OUTPUTS.{typed && ' A file has no type, so set Type to Any value first.'}
+              $OUTPUTS. A file has no type, so making it one drops its type.
             </>,
           )}
         </div>

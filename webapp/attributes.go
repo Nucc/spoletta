@@ -235,13 +235,21 @@ func registerAttributeRoutes(mux *http.ServeMux, db *sql.DB) {
 			serverError(w, err)
 			return
 		}
+		// A file or a reference has no type, so becoming one drops it, the
+		// text a new attribute starts as too, unless the change names one.
 		if patch.File != nil {
 			typed.File = *patch.File
+			if typed.File && patch.Type == nil {
+				typed.Type, typed.Pattern = typeAny, ""
+			}
 		}
 		if patch.Ref != nil {
 			typed.Ref = nil
 			if *patch.Ref != 0 {
 				typed.Ref = patch.Ref
+				if patch.Type == nil {
+					typed.Type, typed.Pattern = typeAny, ""
+				}
 			}
 		}
 		if patch.Type != nil {

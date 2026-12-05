@@ -38,7 +38,15 @@ func TestAttributeTypesAreEdited(t *testing.T) {
 	a.call("POST", attrs, map[string]any{"name": "points", "type": "integer"}, http.StatusCreated, &points)
 	path := fmt.Sprintf("/api/attributes/%d", points.ID)
 	a.refused("PATCH", path, map[string]any{"pattern": `\d+`}, http.StatusBadRequest, "only text has a pattern")
-	a.refused("PATCH", path, map[string]any{"file": true}, http.StatusBadRequest, "a file attribute holds the path of a file, so it has no type")
+	// A file has no type, so becoming one drops it, as becoming a reference
+	// does, unless the change names a type too.
+	a.refused("PATCH", path, map[string]any{"file": true, "type": "integer"}, http.StatusBadRequest, "a file attribute holds the path of a file, so it has no type")
+	var dropped attribute
+	a.call("PATCH", path, map[string]any{"file": true}, http.StatusOK, &dropped)
+	if dropped.Type != "" || !dropped.File {
+		t.Errorf("an integer made a file is %+v, want a file of no type", dropped)
+	}
+	a.call("PATCH", path, map[string]any{"file": false, "type": "integer"}, http.StatusOK, nil)
 	// Each reply goes into an attribute of its own, as an empty type or
 	// pattern is left out of it.
 	var file attribute

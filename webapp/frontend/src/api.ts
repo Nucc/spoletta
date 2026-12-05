@@ -1730,7 +1730,9 @@ export function deleteState(id: number): Promise<void> {
   return request(`/api/states/${id}`, { method: 'DELETE' })
 }
 
-export function createAttribute(object: number, a: { name: string; definition: string }): Promise<ObjectAttribute> {
+// A new attribute is text unless told otherwise ('' for any value): one of
+// no type leaves an agent's model to guess how to write it.
+export function createAttribute(object: number, a: { name: string; definition: string; type?: AttributeType | '' }): Promise<ObjectAttribute> {
   return request(`/api/objects/${object}/attributes`, { method: 'POST', body: JSON.stringify(a) })
 }
 

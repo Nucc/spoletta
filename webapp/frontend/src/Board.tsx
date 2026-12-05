@@ -2360,7 +2360,7 @@ export default function Board({
   const addAttribute = async (objectId: string, name: string) => {
     if (readOnly) return null
     try {
-      const attribute = await createAttribute(objectIdOf(objectId), { name, definition: '' })
+      const attribute = await createAttribute(objectIdOf(objectId), { name, definition: '', type: 'text' })
       setAttributes(objectId, (as) => [...as, attribute])
       restructured()
       return attribute.id

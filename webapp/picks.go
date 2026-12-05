@@ -499,12 +499,42 @@ func writeTaken(ctx context.Context, tx *sql.Tx, b *runBoard, t takenRecord, obj
 			}
 		}
 	}
-	if err := updateRecord(ctx, tx, store, t.record, by, attrs, changedFields(handed, now, content), state, true); err != nil {
+	if err := updateRecord(ctx, tx, store, t.record, by, attrs, keepKeys(attrs, now, changedFields(handed, now, content)), state, true); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, "UPDATE taken_records t JOIN shared_records sr ON sr.id = t.record_id SET t.state = sr.state WHERE t.run_id = ? AND t.object_ref = ?",
 		t.run, object)
 	return err
+}
+
+// The content with the record's unique values as now holds them, where it
+// holds any: a step changes the record its run took, never what it goes by,
+// which everything referring to it names it by. An agent isn't asked for
+// them (lockTaken); this holds for a script's output too. content itself
+// unless both are JSON objects.
+func keepKeys(attrs []attribute, now, content string) string {
+	is, err := jsonObject(now)
+	if err != nil {
+		return content
+	}
+	will, err := jsonObject(content)
+	if err != nil {
+		return content
+	}
+	kept := false
+	for _, a := range attrs {
+		if v, ok := is[a.Name]; a.Unique && ok && !emptyJSON(v) && !sameJSON(v, will[a.Name]) {
+			will[a.Name], kept = v, true
+		}
+	}
+	if !kept {
+		return content
+	}
+	b, err := json.Marshal(will)
+	if err != nil {
+		return content
+	}
+	return string(b)
 }
 
 // A state's name as a sentence says it.

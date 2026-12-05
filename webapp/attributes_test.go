@@ -784,3 +784,24 @@ func TestUnquotedJSON(t *testing.T) {
 		}
 	}
 }
+
+// What a step hands in of the record its run took keeps what the record
+// goes by, whatever it wrote there.
+func TestKeepKeys(t *testing.T) {
+	attrs := []attribute{{Name: "url", Unique: true}, {Name: "title"}}
+	now := `{"url":"https://example.com/pull/7","title":"Old"}`
+	for content, want := range map[string]string{
+		`{"url":"null","title":"New"}`:                       `{"title":"New","url":"https://example.com/pull/7"}`,
+		`{"title":"New"}`:                                    `{"title":"New","url":"https://example.com/pull/7"}`,
+		`{"url":"https://example.com/pull/7","title":"New"}`: `{"url":"https://example.com/pull/7","title":"New"}`,
+		`not JSON`: `not JSON`,
+	} {
+		if got := keepKeys(attrs, now, content); got != want {
+			t.Errorf("keepKeys(%s) = %s, want %s", content, got, want)
+		}
+	}
+	// A record that goes by nothing yet takes the value handed in.
+	if got := keepKeys(attrs, `{"url":"","title":"Old"}`, `{"url":"https://example.com/pull/8"}`); got != `{"url":"https://example.com/pull/8"}` {
+		t.Errorf("a record without a key kept %s", got)
+	}
+}

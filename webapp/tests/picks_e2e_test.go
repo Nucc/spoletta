@@ -300,18 +300,23 @@ func TestPickedRecordHandedInPart(t *testing.T) {
 	record := pickAdd(a, s.ID, "C-1", "open")
 
 	var mu sync.Mutex
-	var optional []string
+	var optional, asked []string
 	var prompt string
 	release := make(chan struct{})
 	a.worker.onAgent("Triage", func(ctx context.Context, run agentRun) runResult {
 		mu.Lock()
 		optional, prompt = run.Output.Objects[0].Optional, run.Prompt
+		asked = nil
+		for _, at := range run.Output.Objects[0].Attributes {
+			asked = append(asked, at.Name)
+		}
 		mu.Unlock()
 		select {
 		case <-release:
 		case <-ctx.Done():
 		}
-		return submitted(map[string]string{"status": "triaged"})
+		// A model handing in the id anyway, wrong, doesn't rename the record.
+		return submitted(map[string]string{"id": "null", "status": "triaged"})
 	})
 	a.worker.onScript("Close", func(context.Context, scriptRun) runResult {
 		return runResult{OK: true, Output: `{"status": "closed"}`}
@@ -326,10 +331,12 @@ func TestPickedRecordHandedInPart(t *testing.T) {
 	d := a.finish(rn.ID)
 	mu.Lock()
 	defer mu.Unlock()
-	if strings.Join(optional, ",") != "id,title,status" {
-		t.Errorf("the tool's optional attributes are %q, want every one it was given", optional)
+	// Its id is what the record goes by, so it isn't the agent's to hand in.
+	if strings.Join(optional, ",") != "title,status" || strings.Join(asked, ",") != "title,status" {
+		t.Errorf("the tool asks for %q, optional %q; want every attribute it was given but the id the record goes by", asked, optional)
 	}
 	for _, want := range []string{
+		`Its "id" is what the record goes by: it stays as you were given it, and isn't yours to hand in.`,
 		`One whose role is affected is yours to change: hand in what you change of it, as the output format below says.`,
 		`You were given "Ticket", in the <input> element of that name: hand in only the keys you change. Any key you leave out keeps the value it has there.`,
 	} {

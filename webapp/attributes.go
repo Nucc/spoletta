@@ -418,6 +418,10 @@ type shapedObject struct {
 	// Where it was given it, as the prompt names it: the input or the
 	// reviewed work of the object's name.
 	givenIn string
+	// The attributes the record its run took for it goes by, which stay as
+	// given: they are left out of what the agent hands in, so a value it
+	// got wrong can't rename the record. See lockTaken.
+	locked map[string]bool
 }
 
 // An object a process decides the state of, and the states it decides between.
@@ -517,7 +521,7 @@ func (c *outputContract) spec() *outputSpec {
 		}
 	}
 	for _, o := range c.shaped {
-		s.Objects = append(s.Objects, specObject{Name: o.name, Many: o.many, MinItems: o.quantity.min, MaxItems: o.quantity.max, Attributes: c.specFields(o.fields), Optional: o.kept()})
+		s.Objects = append(s.Objects, specObject{Name: o.name, Many: o.many, MinItems: o.quantity.min, MaxItems: o.quantity.max, Attributes: c.specFields(o.open()), Optional: o.kept()})
 	}
 	return s
 }
@@ -563,11 +567,61 @@ func (c *outputContract) keepGiven(b *runBoard, process int64, inputs []runInput
 	}
 }
 
+// Keeps what the record a run took for an object goes by out of what the
+// agent hands in of it: its unique attributes, as the step was given them.
+// A step taking and generating the object writes that record by id
+// (writeTaken), so a unique value handed in otherwise, such as a url a model
+// wrote with quotes around it or as null, would rename the record under
+// everything referring to it. Only objects the agent hands in in part
+// (keepGiven), which are those it was given.
+func (c *outputContract) lockTaken(ctx context.Context, db querier, b *runBoard, run int64) error {
+	for i := range c.shaped {
+		o := &c.shaped[i]
+		if o.given == nil {
+			continue
+		}
+		if _, ok, err := takenBy(ctx, db, run, o.id); err != nil {
+			return err
+		} else if !ok {
+			continue
+		}
+		for _, a := range b.uniqueAttributes(o.id) {
+			if v, ok := o.given[a.Name]; ok && len(o.fields) > 1 && !emptyJSON(v) {
+				if o.locked == nil {
+					o.locked = map[string]bool{}
+				}
+				o.locked[a.Name] = true
+			}
+		}
+	}
+	return nil
+}
+
+// Whether a JSON value is none: null or the empty string.
+func emptyJSON(v json.RawMessage) bool {
+	t := strings.TrimSpace(string(v))
+	return t == "" || t == "null" || t == `""`
+}
+
+// The object's fields the agent hands in: all but those locked.
+func (o shapedObject) open() []field {
+	if len(o.locked) == 0 {
+		return o.fields
+	}
+	var fs []field
+	for _, f := range o.fields {
+		if !o.locked[f.name] {
+			fs = append(fs, f)
+		}
+	}
+	return fs
+}
+
 // The names of the attributes the agent may leave out of the object, in
 // their order; none when it hands it in whole.
 func (o shapedObject) kept() []string {
 	var names []string
-	for _, f := range o.fields {
+	for _, f := range o.open() {
 		if _, ok := o.given[f.name]; ok {
 			names = append(names, f.name)
 		}
@@ -684,14 +738,24 @@ func (c *outputContract) withContract(prompt string) string {
 		default:
 			fmt.Fprintf(&b, "\n%s:\n", name)
 		}
-		c.writeFields(&b, o.fields, "  ")
+		open := o.open()
+		c.writeFields(&b, open, "  ")
+		if len(o.locked) > 0 {
+			var names []string
+			for _, f := range o.fields {
+				if o.locked[f.name] {
+					names = append(names, quote(f.name))
+				}
+			}
+			fmt.Fprintf(&b, "  Its %s is what the record goes by: it stays as you were given it, and isn't yours to hand in.\n", list(names, "and"))
+		}
 		if o.given != nil {
 			left := "Any key you leave out keeps"
-			if kept := o.kept(); len(kept) < len(o.fields) {
+			if kept := o.kept(); len(kept) < len(open) {
 				// Named by the keys the agent hands them in under.
-				keys := toolKeys(len(o.fields), func(i int) string { return o.fields[i].name })
-				keyOf := make(map[string]string, len(o.fields))
-				for i, f := range o.fields {
+				keys := toolKeys(len(open), func(i int) string { return open[i].name })
+				keyOf := make(map[string]string, len(open))
+				for i, f := range open {
 					keyOf[f.name] = keys[i]
 				}
 				quoted := make([]string, len(kept))
@@ -977,6 +1041,10 @@ func (c *outputContract) shapeChanged(o shapedObject, s string) (string, error) 
 	values, err := jsonObject(s)
 	if err != nil {
 		return "", err
+	}
+	// What the record goes by stays as given, whatever was handed in.
+	for k := range o.locked {
+		delete(values, k)
 	}
 	present := maps.Clone(values)
 	for k, v := range o.given {

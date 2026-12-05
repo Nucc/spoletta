@@ -669,7 +669,10 @@ repositories:
     board counts the run as going on it. With none free, no run starts (a
     schedule skips the time; Run says there is nothing to run on). A
     process that takes the object and yields it changes **that record**,
-    whatever it writes in the unique attribute, and only the fields it
+    never what it goes by: its unique attribute stays as the record holds
+    it, whatever the step writes there (an agent isn't asked for it), so a
+    value got wrong can't rename the record under what refers to it. It
+    changes only the fields it
     changed from what it was handed, so a person's edit to the others
     meanwhile stays; if someone else moved the record to another state
     meanwhile, the step fails rather than move it back, and a re-run takes

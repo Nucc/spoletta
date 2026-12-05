@@ -426,6 +426,12 @@ type shapedObject struct {
 	// Where it was given it, as the prompt names it: the input or the
 	// reviewed work of the object's name.
 	givenIn string
+	// For a list the agent was given items of, such as a query's records:
+	// the unique attribute its items go by, and what each item it was given
+	// holds, by the value it goes by there. An item handed in under one of
+	// those values may leave out the rest, keeping these. See keepGivenItems.
+	itemKey    string
+	givenItems map[string]map[string]json.RawMessage
 	// The attributes the record its run took for it goes by, which stay as
 	// given: they are left out of what the agent hands in, so a value it
 	// got wrong can't rename the record. See lockTaken.
@@ -540,10 +546,16 @@ func (c *outputContract) spec() *outputSpec {
 // work a reviewer sent back holds it if the step is given that. Each of its
 // attributes the step was given a value of may be left out, keeping that
 // value; one it wasn't, such as an attribute added since, must be handed in.
+// Of a list it takes, it may hand in the items it was given in part; see
+// keepGivenItems.
 func (c *outputContract) keepGiven(b *runBoard, process int64, inputs []runInput, cr *changeRequest) {
 	for i := range c.shaped {
 		o := &c.shaped[i]
-		if o.many || o.data || !b.takes(process, o.id) {
+		if o.data || !b.takes(process, o.id) {
+			continue
+		}
+		if o.many {
+			c.keepGivenItems(b, o, inputs)
 			continue
 		}
 		var content, in string
@@ -573,6 +585,74 @@ func (c *outputContract) keepGiven(b *runBoard, process int64, inputs []runInput
 			o.given, o.givenIn = given, in
 		}
 	}
+}
+
+// Lets an agent hand in only what it changes of the items of a list it
+// generates and was given too, such as the records its query selected: a
+// list of objects with a unique attribute, by which an item handed in is
+// matched to the one it was given. Such an item needs that attribute and
+// the keys it changes; the others keep the values it was given, so a model
+// can't mistype what it never meant to change. An item going by a value
+// the step wasn't given is a new one, handed in whole. Only the attributes
+// every item given holds may be left out.
+func (c *outputContract) keepGivenItems(b *runBoard, o *shapedObject, inputs []runInput) {
+	if len(o.fields) < 2 {
+		return
+	}
+	key := ""
+	for _, a := range b.uniqueAttributes(o.id) {
+		if slices.ContainsFunc(o.fields, func(f field) bool { return f.name == a.Name && len(f.fields) == 0 && !f.many }) {
+			key = a.Name
+			break
+		}
+	}
+	if key == "" {
+		return
+	}
+	var content string
+	for _, input := range inputs {
+		if input.Name == o.name && input.Role != inputRelated {
+			content = input.Content
+		}
+	}
+	items, err := jsonArray(stripFence(content))
+	if err != nil {
+		return
+	}
+	given := map[string]map[string]json.RawMessage{}
+	for _, item := range items {
+		values, err := jsonObject(string(item))
+		if err != nil {
+			continue
+		}
+		k := keyValue(values[key])
+		if k == "" {
+			continue
+		}
+		fields := map[string]json.RawMessage{}
+		for _, f := range o.fields {
+			if v, ok := values[f.name]; ok {
+				fields[f.name] = v
+			}
+		}
+		given[k] = fields
+	}
+	if len(given) > 0 {
+		o.itemKey, o.givenItems = key, given
+	}
+}
+
+// The value an item goes by as text, a string or a number, however the
+// agent wrote it; "" for none or anything else.
+func keyValue(v json.RawMessage) string {
+	if len(v) == 0 {
+		return ""
+	}
+	one, err := json.Marshal(map[string]json.RawMessage{"v": unquotedJSON(v)})
+	if err != nil {
+		return ""
+	}
+	return refValue(string(one), "v")
 }
 
 // Keeps what the record a run took for an object goes by out of what the
@@ -630,7 +710,18 @@ func (o shapedObject) open() []field {
 func (o shapedObject) kept() []string {
 	var names []string
 	for _, f := range o.open() {
-		if _, ok := o.given[f.name]; ok {
+		_, ok := o.given[f.name]
+		// Of a list's items, what every item given holds, but what they
+		// go by.
+		if o.givenItems != nil {
+			ok = f.name != o.itemKey
+			for _, item := range o.givenItems {
+				if _, has := item[f.name]; !has {
+					ok = false
+				}
+			}
+		}
+		if ok {
 			names = append(names, f.name)
 		}
 	}
@@ -640,7 +731,7 @@ func (o shapedObject) kept() []string {
 // Whether the agent may leave out attributes of any object it hands in;
 // not without a contract.
 func (c *outputContract) keepsGiven() bool {
-	return c != nil && slices.ContainsFunc(c.shaped, func(o shapedObject) bool { return o.given != nil })
+	return c != nil && slices.ContainsFunc(c.shaped, func(o shapedObject) bool { return o.given != nil || o.givenItems != nil })
 }
 
 func (d decidedObject) stateNames() []string {
@@ -719,15 +810,15 @@ func (c *outputContract) withContract(prompt string) string {
 	case len(c.shaped) > 1:
 		fmt.Fprintf(&b, "Its arguments hold one key per object below, each a JSON object with %sthat object's keys, or for a list an array of such objects, one per item.\n", exactly)
 	case c.shaped[0].many && decides:
-		b.WriteString("an array with one JSON object per item, each with exactly the keys below")
+		fmt.Fprintf(&b, "an array with one JSON object per item, each with %sthe keys below", exactly)
 		if c.shaped[0].quantity.min == 0 {
 			b.WriteString("; an empty array if there are no items")
 		}
 		b.WriteString(".\n")
 	case c.shaped[0].many && c.shaped[0].quantity.min == 0:
-		b.WriteString("Its argument items is an array with one JSON object per item, each with exactly the keys below; an empty array if there are no items.\n")
+		fmt.Fprintf(&b, "Its argument items is an array with one JSON object per item, each with %sthe keys below; an empty array if there are no items.\n", exactly)
 	case c.shaped[0].many:
-		b.WriteString("Its argument items is an array with one JSON object per item, each with exactly the keys below.\n")
+		fmt.Fprintf(&b, "Its argument items is an array with one JSON object per item, each with %sthe keys below.\n", exactly)
 	case decides:
 		fmt.Fprintf(&b, "a JSON object with %sthe keys below.\n", exactly)
 	default:
@@ -773,6 +864,23 @@ func (c *outputContract) withContract(prompt string) string {
 				left = "Of its keys, " + strings.Join(quoted, ", ") + " may be left out; one you leave out keeps"
 			}
 			fmt.Fprintf(&b, "  You were given %s, in the <%s> element of that name: hand in only the keys you change. %s the value it has there.\n", quote(o.name), o.givenIn, left)
+		}
+		if o.givenItems != nil {
+			keys := toolKeys(len(open), func(i int) string { return open[i].name })
+			keyOf := make(map[string]string, len(open))
+			for i, f := range open {
+				keyOf[f.name] = keys[i]
+			}
+			left := "Any other key you leave out keeps"
+			if kept := o.kept(); len(kept) < len(open)-1 {
+				quoted := make([]string, len(kept))
+				for i, k := range kept {
+					quoted[i] = quote(keyOf[k])
+				}
+				left = "Of its other keys, " + strings.Join(quoted, ", ") + " may be left out; one you leave out keeps"
+			}
+			fmt.Fprintf(&b, "  You were given items of %s, in the <input> element of that name. For one of those, hand in its %s, exactly as it is there, and only the keys you change. %s the value that item has there. An item you weren't given needs every key.\n",
+				quote(o.name), quote(keyOf[o.itemKey]), left)
 		}
 	}
 	if decides {
@@ -1036,6 +1144,9 @@ func (c *outputContract) shapeObject(o shapedObject, s string) (string, error) {
 	if o.given != nil {
 		return c.shapeChanged(o, s)
 	}
+	if o.givenItems != nil {
+		return c.shapeChangedItems(o, s)
+	}
 	out, err := c.shapeValue(field{name: o.name, many: o.many, quantity: o.quantity, fields: o.fields}, json.RawMessage(s), true)
 	return string(out), err
 }
@@ -1079,6 +1190,42 @@ func (c *outputContract) shapeChanged(o shapedObject, s string) (string, error) 
 		}
 	}
 	return ordered(keys, out), nil
+}
+
+// A list an agent was given items of and handed in: each item going by a
+// value one it was given goes by is taken as that item changed (as
+// shapeChanged takes one object), the keys it left out as it was given
+// them; any other is a new item, checked whole.
+func (c *outputContract) shapeChangedItems(o shapedObject, s string) (string, error) {
+	items, err := jsonArray(s)
+	if err != nil {
+		return "", err
+	}
+	if err := o.quantity.check(len(items)); err != nil {
+		return "", err
+	}
+	parts := make([]string, len(items))
+	for i, item := range items {
+		var out string
+		values, err := jsonObject(string(item))
+		if err == nil {
+			one := o
+			one.many, one.givenItems, one.locked = false, nil, nil
+			if given, ok := o.givenItems[keyValue(values[o.itemKey])]; ok {
+				one.given = given
+				out, err = c.shapeChanged(one, string(item))
+			} else {
+				var whole json.RawMessage
+				whole, err = c.shapeItem(field{name: o.name, fields: o.fields}, item, true)
+				out = string(whole)
+			}
+		}
+		if err != nil {
+			return "", fmt.Errorf("item %d: %w", i+1, err)
+		}
+		parts[i] = out
+	}
+	return indentJSON("[" + strings.Join(parts, ",") + "]"), nil
 }
 
 // A field's value, checked: for a list a JSON array of its items, each a

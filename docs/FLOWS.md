@@ -1223,7 +1223,13 @@ definitions do that.
   work if a reviewer sent it back, else from the `<input>`), so it can't
   mistype what it never meant to change. A part it hands in is whole. A
   script still prints every key.
-- A list: a JSON array of those.
+- A list: a JSON array of those. An agent generating a list it takes too
+  whose items have a `unique` attribute, such as the records its query
+  selected, hands in of each item it was given that attribute, as it is in
+  its `<input>`, and only the keys it changes: the others keep the values
+  that item was given. An item going by a value it wasn't given is a new
+  one and needs every key. A list whose items go by nothing is handed in
+  whole, as a script's always is.
 - Several generated objects: one JSON object holding each of them under the
   object's name.
 - When the agent **decides states**, it hands in its output next to its

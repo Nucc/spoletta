@@ -805,3 +805,50 @@ func TestKeepKeys(t *testing.T) {
 		t.Errorf("a record without a key kept %s", got)
 	}
 }
+
+// Of a list an agent takes and generates, such as a query's records, an
+// item it was given may be handed in by what it goes by and the keys it
+// changes, the rest as given; an item it wasn't given is handed in whole.
+func TestKeepGivenItems(t *testing.T) {
+	b := &runBoard{
+		links:     map[int64][]snapshotLink{7: {{Process: 7, Object: 1, Direction: directionInput}, {Process: 7, Object: 1, Direction: directionOutput}}},
+		structure: structure{1: &structObject{attrs: []attribute{{Name: "url", Unique: true}, {Name: "title"}, {Name: "summary"}}}},
+	}
+	prs := shapedObject{id: 1, name: "Pull Request", many: true, fields: []field{{name: "url", kind: "text"}, {name: "title", kind: "text"}, {name: "summary", kind: "text"}}}
+	c := &outputContract{shaped: []shapedObject{prs}}
+	c.keepGiven(b, 7, []runInput{{Name: "Pull Request", Role: inputRecords,
+		Content: `[{"url": "https://example.com/pull/1", "title": "One", "summary": ""}, {"url": "https://example.com/pull/2", "title": "Two", "summary": ""}]`}}, nil)
+	if got := c.spec().Objects[0].Optional; !slices.Equal(got, []string{"title", "summary"}) {
+		t.Errorf("the tool's optional attributes are %q, want all but what an item goes by", got)
+	}
+	text := c.withContract("Do it.")
+	for _, want := range []string{
+		"Its argument items is an array with one JSON object per item, each with the keys below; an empty array if there are no items.\n",
+		`  You were given items of "Pull Request", in the <input> element of that name. For one of those, hand in its "url", exactly as it is there, and only the keys you change. Any other key you leave out keeps the value that item has there. An item you weren't given needs every key.` + "\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("contract lacks %q:\n%s", want, text)
+		}
+	}
+
+	out, _, err := c.parse(`[{"url": "\"https://example.com/pull/2\"", "summary": "Second"}, {"url": "https://example.com/pull/3", "title": "Three", "summary": "New"}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var items []map[string]string
+	if err := json.Unmarshal([]byte(out), &items); err != nil || len(items) != 2 ||
+		items[0]["url"] != "https://example.com/pull/2" || items[0]["title"] != "Two" || items[0]["summary"] != "Second" ||
+		items[1]["title"] != "Three" {
+		t.Errorf("handed on %s, want the second item with its title as given, and the new one whole", out)
+	}
+	if _, _, err := c.parse(`[{"url": "https://example.com/pull/3", "summary": "New"}]`); err == nil || !strings.Contains(err.Error(), `item 1`) || !strings.Contains(err.Error(), `"title"`) {
+		t.Errorf("an item it wasn't given, in part: %v; want it refused for lacking its title", err)
+	}
+
+	// A list whose items go by nothing is handed in whole.
+	plain := &outputContract{shaped: []shapedObject{prs}}
+	plain.keepGiven(&runBoard{links: b.links, structure: structure{1: &structObject{}}}, 7, []runInput{{Name: "Pull Request", Content: `[{"url": "u", "title": "t", "summary": ""}]`}}, nil)
+	if plain.keepsGiven() || !strings.Contains(plain.withContract("Do it."), "each with exactly the keys below") {
+		t.Error("a list without a unique attribute may be handed in in part")
+	}
+}

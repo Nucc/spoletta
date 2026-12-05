@@ -690,3 +690,51 @@ func TestPickedRecordInStates(t *testing.T) {
 		t.Fatalf("the third run gave Approve %+v, want C-1", third.Inputs)
 	}
 }
+
+// An agent taking a query's records and generating them hands in, of each
+// record it was given, what it goes by and the keys it changes: the others
+// keep the values it was given, and a record it leaves out stays as it is.
+func TestQueriedRecordsHandedInPart(t *testing.T) {
+	parallel(t)
+	a := newApp(t)
+	s, f, ticket := pickTickets(a, "Triage open tickets")
+	a.call("PATCH", fmt.Sprintf("/api/objects/%d", ticket.ID), map[string]any{"many": true}, http.StatusOK, nil)
+	triage := a.newProcess(f.ID, map[string]any{"name": "Triage", "kind": kindAgent, "prompt": "Triage the tickets."})
+	a.link(map[string]any{"process": triage.ID, "object": ticket.ID, "direction": directionInput, "query": linkQuery{State: "open"}})
+	a.link(map[string]any{"process": triage.ID, "object": ticket.ID, "direction": directionOutput, "state": pickState(t, ticket, "created")})
+	a.startAt(f.ID, triage.ID)
+	pickAdd(a, s.ID, "C-1", "open")
+	pickAdd(a, s.ID, "C-2", "open")
+
+	var mu sync.Mutex
+	var optional []string
+	var prompt string
+	a.worker.onAgent("Triage", func(_ context.Context, run agentRun) runResult {
+		mu.Lock()
+		optional, prompt = run.Output.Objects[0].Optional, run.Prompt
+		mu.Unlock()
+		return submitted([]map[string]string{{"id": "C-2", "status": "triaged"}})
+	})
+	d := a.finish(a.startRun(f.ID).ID)
+	mu.Lock()
+	defer mu.Unlock()
+	if d.Status != runDone {
+		t.Fatalf("run %s: %s", d.Status, describeSteps(d))
+	}
+	if strings.Join(optional, ",") != "title,status" {
+		t.Errorf("the tool's optional attributes are %q, want all but the id a ticket goes by", optional)
+	}
+	if want := `You were given items of "Ticket", in the <input> element of that name. For one of those, hand in its "id", exactly as it is there, and only the keys you change.`; !strings.Contains(prompt, want) {
+		t.Errorf("the prompt doesn't say an item may be handed in in part:\n%s", prompt)
+	}
+	records := sharedRecords(a, s.ID)
+	var c1, c2 map[string]string
+	json.Unmarshal(records["C-1"].Content, &c1)
+	json.Unmarshal(records["C-2"].Content, &c2)
+	if records["C-2"].State != "created" || c2["title"] != "Ticket C-2" || c2["status"] != "triaged" {
+		t.Errorf("C-2 = %s in %s, want it created and triaged with its title as it was", records["C-2"].Content, records["C-2"].State)
+	}
+	if records["C-1"].State != "open" || c1["status"] != "" {
+		t.Errorf("C-1 = %s in %s, want it left open as it was", records["C-1"].Content, records["C-1"].State)
+	}
+}

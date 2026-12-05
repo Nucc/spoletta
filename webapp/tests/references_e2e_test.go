@@ -664,7 +664,7 @@ func TestAgentToldWhatReferenceHolds(t *testing.T) {
 		t.Fatalf("the run ended %s: %s", d.Status, describeSteps(d))
 	}
 	run := receive(t, got, "Review's step")
-	words := `names a "Pull Request" record by its "url": that value alone, exactly as the record holds it, or a JSON array of them for several; empty for none. The "Under Review" you were given holds "` + url + `" as its "url".`
+	words := `names a "Pull Request" record by its "url": that value alone, exactly as the record holds it, or a list of them for several; empty for none. The "Under Review" you were given holds "` + url + `" as its "url".`
 	if !strings.Contains(run.Prompt, `- "pull_request": `+words+"\n") {
 		t.Errorf("the prompt doesn't say what pull_request holds:\n%s", run.Prompt)
 	}

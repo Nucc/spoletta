@@ -718,7 +718,7 @@ func (c *outputContract) withContract(prompt string) string {
 	if c.hasFiles() {
 		fmt.Fprintf(&b, "\nWrite the files you generate in %s, and give their paths.\n", c.filesDir)
 	}
-	b.WriteString("Keys not listed are not allowed, at any depth. Each value without keys of its own can be any JSON value that fits its definition, unless a type is given first: then it must be of that type.\n</output_format>\n")
+	b.WriteString("Keys not listed are not allowed, at any depth. Give each value itself, as its definition says: text as plain text, never JSON written inside a string or with quotes of its own around it, and never a whole object in one key. Where a type is given first, the value must be of that type.\n</output_format>\n")
 	return b.String()
 }
 

@@ -662,7 +662,7 @@ func refWords(ctx context.Context, db rowQuerier, b *runBoard, store int64, inpu
 		by = "its " + list(quoted, "or")
 	}
 	var w strings.Builder
-	fmt.Fprintf(&w, "Names a %s record by %s: that value alone, exactly as the record holds it, or a JSON array of them for several; empty for none.", quote(name), by)
+	fmt.Fprintf(&w, "Names a %s record by %s: that value alone, exactly as the record holds it, or a list of them for several; empty for none.", quote(name), by)
 
 	// The records of the struct the step was given, each under the name of
 	// its object on the board, one object of fields each.

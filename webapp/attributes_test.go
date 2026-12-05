@@ -263,7 +263,7 @@ func TestSpecFileDescription(t *testing.T) {
 // at any depth; one without words, such as of a struct gone, by its
 // definition alone.
 func TestReferenceDescription(t *testing.T) {
-	words := `Names a "Pull Request" record by its "url": that value alone, exactly as the record holds it, or a JSON array of them for several; empty for none.`
+	words := `Names a "Pull Request" record by its "url": that value alone, exactly as the record holds it, or a list of them for several; empty for none.`
 	c := &outputContract{refs: map[int64]string{9: words}, shaped: []shapedObject{{id: 1, name: "Review", fields: []field{
 		{name: "pull_request", ref: 9},
 		{name: "comment", definition: "What to change"},
@@ -282,7 +282,7 @@ func TestReferenceDescription(t *testing.T) {
 	text := c.withContract("Do it.")
 	for _, want := range []string{
 		`- "pull_request": names a "Pull Request" record by its "url": that value alone`,
-		`    - "about": names a "Pull Request" record by its "url": that value alone, exactly as the record holds it, or a JSON array of them for several; empty for none. The one it answers`,
+		`    - "about": names a "Pull Request" record by its "url": that value alone, exactly as the record holds it, or a list of them for several; empty for none. The one it answers`,
 		`    - "gone": Kept`,
 	} {
 		if !strings.Contains(text, want) {
